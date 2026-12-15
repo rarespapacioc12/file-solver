@@ -57,6 +57,8 @@ Outcome Sorter::handle(const fs::path& file) {
     if (is_partial_download(ext)) return Outcome::Skipped;
 
     const uint64_t size = (static_cast<uint64_t>(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow;
+    // Firefox creates the final name as an empty placeholder while downloading to ".part".
+    if (size == 0) return Outcome::Retry;
     const uint64_t mtime =
         (static_cast<uint64_t>(fa.ftLastWriteTime.dwHighDateTime) << 32) | fa.ftLastWriteTime.dwLowDateTime;
     const uint64_t key = SeenCache::key_for(wname, size, mtime);
@@ -92,6 +94,17 @@ Outcome Sorter::handle(const fs::path& file) {
         ec.value() == ERROR_LOCK_VIOLATION) {
         if (pending_moves_.emplace(key, subject).second) log_line("busy   " + name + " (will retry)");
         return Outcome::Retry;
+    }
+    pending_moves_.erase(key);
+    if (ec.value() == ERROR_FILE_NOT_FOUND || ec.value() == ERROR_PATH_NOT_FOUND) {
+        // Only "gone" if the source itself vanished (not e.g. an uncreatable destination).
+        if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            const DWORD e = GetLastError();
+            if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) {
+                log_line("gone   " + name);
+                return Outcome::Skipped;
+            }
+        }
     }
     log_line("error  " + name + ": " + ec.message());
     return Outcome::Error;

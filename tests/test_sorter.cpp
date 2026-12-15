@@ -67,3 +67,15 @@ TEST(sorter_retries_file_still_open_for_writing) {
     CloseHandle(h);
     CHECK(s.handle(p) == Outcome::Moved);
 }
+
+TEST(sorter_retries_zero_byte_placeholder) {
+    Fixture f;
+    const fs::path p = f.dl / "tema.hs";
+    tst::write_file(p, "");
+    Sorter s(f.cfg, *f.cache, false);
+    CHECK(s.handle(p) == Outcome::Retry);
+    CHECK(fs::exists(p));
+    CHECK(s.handle(p) == Outcome::Retry);  // not cached
+    tst::write_file(p, "main = print 1\n");
+    CHECK(s.handle(p) == Outcome::Moved);
+}

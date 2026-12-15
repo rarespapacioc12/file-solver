@@ -19,8 +19,11 @@ fs::path move_into(const fs::path& src, const fs::path& dir, std::error_code& ec
     if (ec) return {};
     for (int attempt = 0; attempt < 1000; ++attempt) {
         const fs::path dst = dir / candidate_name(src.filename(), attempt);
-        // Same volume (Downloads and OneDrive are both on C:) -> instant rename.
-        if (MoveFileExW(src.c_str(), dst.c_str(), MOVEFILE_COPY_ALLOWED)) return dst;
+        // Same volume (Downloads and the uni folder) -> instant rename. No
+        // MOVEFILE_COPY_ALLOWED: a cross-volume copy could leave the source
+        // behind and cause repeated duplicate copies; instead it fails with
+        // ERROR_NOT_SAME_DEVICE, which is safe.
+        if (MoveFileExW(src.c_str(), dst.c_str(), 0)) return dst;
         const DWORD err = GetLastError();
         if (err != ERROR_ALREADY_EXISTS && err != ERROR_FILE_EXISTS) {
             ec.assign(static_cast<int>(err), std::system_category());

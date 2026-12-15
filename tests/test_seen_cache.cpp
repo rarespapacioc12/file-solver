@@ -41,3 +41,15 @@ TEST(log_appends_timestamped_lines) {
     CHECK(s.find("] moved Curs_5.pdf -> DAW\n") != std::string::npos);
     CHECK(s.front() == '[');
 }
+
+TEST(log_rotates_during_operation) {
+    tst::TempDir t("logrot");
+    const auto f = t.path / "x.log";
+    log_init(f, false);
+    const std::string line(1000, 'x');
+    for (int i = 0; i < 1200; ++i) log_line(line);
+    log_close();
+    std::error_code ec;
+    CHECK(std::filesystem::exists(t.path / "x.log.old"));
+    CHECK(std::filesystem::file_size(f, ec) < (1u << 20));
+}
