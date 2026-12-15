@@ -120,6 +120,32 @@ TEST(extract_binary_strings_finds_ascii_and_utf16_runs) {
     CHECK(out.find("ab") == std::string::npos);
 }
 
+TEST(extract_binary_strings_utf16_text_not_crowded_out_by_junk) {
+    std::string b;
+    unsigned x = 12345;
+    for (int i = 0; i < 70 * 1024; ++i) {
+        x = x * 1103515245u + 12345u;
+        b.push_back(static_cast<char>(0x20 + ((x >> 16) % 95)));
+    }
+    b.push_back('\0');
+    for (char c : std::string("Sisteme de operare")) {
+        b.push_back(c);
+        b.push_back('\0');
+    }
+    std::string out;
+    binary_strings_append(b, out, 64 * 1024);
+    CHECK(out.find("sisteme de operare") != std::string::npos);
+}
+
+TEST(extract_binary_strings_rejects_symbol_and_vowelless_runs) {
+    std::string out;
+    binary_strings_append(std::string("\x01" "#$%&*()_+=-\x02" "bcdfgh\x03" "ab12345678\x04" "Haskell\x05", 38), out, 1000);
+    CHECK(out.find("haskell") != std::string::npos);
+    CHECK(out.find("bcdfgh") == std::string::npos);
+    CHECK(out.find("#$%") == std::string::npos);
+    CHECK(out.find("12345678") == std::string::npos);
+}
+
 TEST(extract_plain_text_file) {
     tst::TempDir t("extract");
     tst::write_file(t.path / "tema.hs", "Ăsta e un Functor\n");

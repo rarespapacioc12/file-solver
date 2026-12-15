@@ -4,6 +4,7 @@
 #include "miniz.h"
 #include <windows.h>
 #include <algorithm>
+#include <cstring>
 #include <initializer_list>
 
 namespace fs = std::filesystem;
@@ -248,40 +249,47 @@ bool zip_file_text_append(const fs::path& file, uint64_t size, std::string& out,
 
 void binary_strings_append(std::string_view b, std::string& out, size_t max_out) {
     constexpr size_t kMinRun = 5;  // shorter runs in binary data are mostly noise
-    auto printable = [](unsigned char c) { return c >= 0x20 && c < 0x7F; };
-    // 8-bit text runs.
-    for (size_t i = 0; i < b.size() && out.size() < max_out;) {
-        size_t j = i;
-        while (j < b.size() && printable(static_cast<unsigned char>(b[j]))) ++j;
-        if (j - i >= kMinRun) {
-            fold_append(b.substr(i, j - i), out, max_out);
-            fold_append(" ", out, max_out);
+    // A run is text, not noise, if at least half of it is letters and it has a vowel.
+    struct Run {
+        std::string text;
+        size_t chars = 0, letters = 0;
+        bool vowel = false;
+        void add(char32_t cp) {
+            append_utf8(text, cp);
+            ++chars;
+            if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') || (cp >= 0xC0 && cp <= 0x24F)) {
+                ++letters;
+                if (cp >= 0xC0 || std::strchr("aeiouyAEIOUY", static_cast<int>(cp))) vowel = true;
+            }
         }
-        i = j + 1;
-    }
-    // UTF-16LE runs (legacy Office stores text this way), both alignments.
-    for (size_t start = 0; start < 2; ++start) {
-        std::string run;
-        size_t chars = 0;
-        auto flush = [&] {
-            if (chars >= kMinRun) {
-                fold_append(run, out, max_out);
+        void flush(std::string& out, size_t max_out) {
+            if (chars >= kMinRun && letters * 2 >= chars && vowel) {
+                fold_append(text, out, max_out);
                 fold_append(" ", out, max_out);
             }
-            run.clear();
-            chars = 0;
-        };
+            text.clear();
+            chars = letters = 0;
+            vowel = false;
+        }
+    };
+    // UTF-16LE runs first (legacy Office stores text this way), both alignments.
+    for (size_t start = 0; start < 2; ++start) {
+        Run run;
         for (size_t k = start; k + 1 < b.size() && out.size() < max_out; k += 2) {
             const char32_t cp = static_cast<unsigned char>(b[k]) | (static_cast<char32_t>(static_cast<unsigned char>(b[k + 1])) << 8);
-            if ((cp >= 0x20 && cp < 0x7F) || (cp >= 0xC0 && cp <= 0x24F)) {
-                append_utf8(run, cp);
-                ++chars;
-            } else {
-                flush();
-            }
+            if ((cp >= 0x20 && cp < 0x7F) || (cp >= 0xC0 && cp <= 0x24F)) run.add(cp);
+            else run.flush(out, max_out);
         }
-        flush();
+        run.flush(out, max_out);
     }
+    // 8-bit text runs.
+    Run run;
+    for (size_t i = 0; i < b.size() && out.size() < max_out; ++i) {
+        const unsigned char c = static_cast<unsigned char>(b[i]);
+        if (c >= 0x20 && c < 0x7F) run.add(c);
+        else run.flush(out, max_out);
+    }
+    run.flush(out, max_out);
 }
 
 Extracted extract_text(const fs::path& file, std::string_view ext, const ExtractOptions& opt) {
