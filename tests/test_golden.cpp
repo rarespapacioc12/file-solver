@@ -444,3 +444,126 @@ TEST(golden_core_titles_not_blocked_by_elective_decoys) {
                      "procesul copil primește alt pid. waitpid(2), execve(2)."),
              std::string("SO"));
 }
+
+// ---------------------------------------------------------------------------
+// Negative goldens from the review: synthetic look-alikes that used to move.
+// ---------------------------------------------------------------------------
+
+struct Negative { const char* was; const char* name; const char* ext; const char* text; };
+
+static void check_negatives(std::initializer_list<Negative> cases) {
+    for (const Negative& c : cases) {
+        const std::string v = verdict(c.name, c.ext, c.text);
+        if (v != "-") std::printf("  %s (was %s) -> %s\n", c.name, c.was, v.c_str());
+        CHECK_EQ(v, std::string("-"));
+    }
+}
+
+TEST(golden_review_english_lookalikes_stay) {
+    check_negatives({
+        {"SSI", "article1", ".txt",
+         "How we hardened our web app after a pentest. An external pentest found a reflected cross-site "
+         "scripting bug, a SQL injection in a legacy endpoint and an outdated OpenSSL build. We rotated our "
+         "TLS certificates, enabled two-factor authentication, scanned for known vulnerabilities, and assume "
+         "a buffer overflow somewhere in your C dependencies."},
+        {"TW", "gsoc_proposal", ".md",
+         "# GSoC proposal: faster CSS selector matching\nI have used HTML, CSS and JavaScript for four years. "
+         "Every DOM mutation re-runs matching. I will add a Bloom filter of ancestor classes, benchmark "
+         "querySelectorAll on large DOM trees, and test flexbox and grid layout."},
+        {"TW", "webdev_readme", ".md",
+         "# Todo App\nA simple todo list built with vanilla JavaScript, HTML and CSS. Uses the DOM API to render "
+         "items (JavaScript). Styled with plain CSS and flexbox. Data saved with localStorage. Open index.html; "
+         "the JavaScript lives in app.js, styles in style.css."},
+        {"SD", "lecture-notes", ".txt",
+         "CS 61B Data Structures, Spring 2024 - Lecture 21: Balanced search trees. Binary search trees, "
+         "B-trees (2-3 trees), left-leaning red black trees, rotations. Next week: hash tables, heaps and "
+         "priority queues, tries. Project 2 (a linked list deque) is due Friday."},
+        {"AFIA", "mlblog", ".txt",
+         "Why your model overfits. You trained a neural network: classic overfitting. Try regularization, "
+         "dropout, k-fold cross validation. Gradient descent with a high learning rate oscillates. Compare "
+         "against logistic regression or a decision tree. Backpropagation will memorize noise."},
+        {"PAOJ", "springguide", ".txt",
+         "Building a REST service with Spring Boot. You need JDK 17 and Gradle or Maven. Create a Java record "
+         "and a @RestController. The main class has a public static void main(String[] args) method calling "
+         "SpringApplication.run(). Run the tests with JUnit."},
+        {"POO", "shapes", ".cpp",
+         "#include <iostream>\n#include <memory>\nclass Shape {\nprotected:\n double x, y;\npublic:\n"
+         " virtual ~Shape() = default;\n virtual double area() const = 0;\n friend std::ostream& operator<<"
+         "(std::ostream& os, const Shape& s) { return os << s.area(); }\n};\nclass Circle : public Shape {\n"
+         " double area() const override { return 3.14 * r * r; }\n};\nint main() { std::vector<std::shared_ptr"
+         "<Shape>> v; auto u = std::unique_ptr<Shape>(new Circle(3)); std::cout << *u << std::endl; }"},
+        {"SD", "interview_prep", ".txt",
+         "Top 50 coding interview questions. Implement a linked list and reverse it. Hash table collisions. "
+         "Binary search tree insertion; AVL rotations; red black trees; tries and prefix tree. Segment tree for "
+         "RMQ, Fenwick tree (binary indexed tree), sparse table, LCA. Sorting algorithms: quicksort, mergesort, "
+         "heapsort, counting sort, radix sort. Stacks, queues, deques, heaps, skip lists, bloom filters."},
+        {"ITBI", "linux_guide", ".txt",
+         "Linux command line cheat sheet: ls, cd, chmod, chown, grep, awk, sed, find, ssh, scp, ftp, crontab, "
+         "netstat, ifconfig. Shell scripting with bash. TCP/IP basics, IP addresses. git clone. fork, exec, "
+         "pipe, signals, processes and threads, file descriptors, mmap, semaphores, mutexes, deadlock."},
+        {"SD", "job_ad", ".txt",
+         "Junior Software Engineer - Bucharest. C++ (STL, virtual functions, shared_ptr and unique_ptr), SQL "
+         "(primary key, foreign key, group by, create table), Linux (bash, ssh, grep, git), JavaScript, HTML, "
+         "CSS. Data structures (hash table, linked list, BST, AVL) and algorithms (quicksort, mergesort, "
+         "backtracking, greedy). Python, Java, machine learning, neural networks, RSA, AES, TLS is a plus."},
+        {"PF", "monads", ".txt",
+         "A gentle introduction to monads. If you have written some Haskell you have used monads: IO, Maybe "
+         "and lists are all monads. return and bind (>>=). Understand functors (things you can fmap over) and "
+         "applicatives. do-notation. A small parser with the State monad, pattern matching and foldr."},
+        {"PAOJ", "Head First Java", ".pdf", "Chapter 1. Getting started. Welcome to the book."},
+        {"PF", "Learn You a Haskell", ".pdf", "Chapter 1. Getting started. Welcome to the book."},
+        {"PF", "Learn You a Haskell for Great Good", ".pdf",
+         "Learn You a Haskell: functional programming with monads, functors, applicatives, type classes, "
+         "lazy evaluation, pattern matching, foldr, lambda calculus, currying. GHC and cabal."},
+    });
+}
+
+TEST(golden_review_electives_and_excluded_courses_stay) {
+    check_negatives({
+        {"LFA", "curs2", ".pdf",
+         "Fundamentele proiectării compilatoarelor - Cursul 2\nAnaliza lexicală. Expresii regulate și automate "
+         "finite: construcția Thompson (AFN), conversia AFN -> AFD. Gramatici independente de context; "
+         "analiza sintactică LL(1) și LR."},
+        {"AF", "curs6", ".pdf",
+         "Algoritmica avansată a grafurilor - Curs 6\nFluxuri în rețele: Ford-Fulkerson, Edmonds-Karp, cuplaj "
+         "maxim în grafuri bipartite, arbori parțiali de cost minim (Kruskal, Prim), drumuri minime Dijkstra și "
+         "Bellman-Ford, componente tare conexe, sortare topologică."},
+        {"SSI", "curs3", ".pdf",
+         "Elemente de securitate și logică aplicată - Curs 3\nCriptografie simetrică și asimetrică: AES, RSA, "
+         "Diffie-Hellman, semnături digitale, certificate, buffer overflow, SQL injection, logica propozițională "
+         "aplicată în verificarea protocoalelor."},
+        {"PA", "seminar4", ".pdf",
+         "Didactica predării informaticii - Seminar 4\nProiectarea unei lecții despre metoda backtracking și "
+         "metoda greedy la clasa a XI-a. Divide et impera, programare dinamică, liste de liste în Python."},
+        {"POO", "lab5", ".pdf",
+         "Informatică pentru aducere la nivel - Laborator 5\nClase în C++: constructor, destructor, "
+         "constructorul de copiere, supraîncărcarea operatorilor, funcții virtuale, moștenire, cout, STL."},
+        {"CDI", "seminar2", ".pdf",
+         "Matematică pentru aducere la nivel - Seminar 2\nȘiruri Cauchy, serii numerice, criteriul raportului, "
+         "derivate, integrale, matrice și determinanți."},
+        {"PS", "curs4", ".pdf",
+         "Bazele probabiliste și statistice ale modelelor lingvistice mari - Curs 4\nVariabile aleatoare "
+         "continue, distribuția normală, estimatori de verosimilitate maximă, intervale de încredere, regresie."},
+        {"SO", "curs5", ".pdf",
+         "Implementarea concurenței în limbaje de programare - Curs 5\nFire de execuție (threads), mutex, "
+         "semafoare, deadlock, procese și fork, memorie partajată, pthread_create, pthread_join."},
+        {"ITBI", "lab3", ".pdf",
+         "Securizarea și Automatizarea Rețelelor pentru Întreprinderi - Laborator 3\nConfigurarea rețelelor de "
+         "calculatoare: adrese IP, subrețele, rutare statică, VLAN-uri. ifconfig, netstat, ssh, scp. TCP/IP."},
+        {"IS", "curs7", ".pdf",
+         "Metode formale în ingineria software - Curs 7\nSpecificarea cerințelor în logică temporală, "
+         "verificare și validare formală, diagrama de secvență."},
+        {"IA", "curs1", ".pdf",
+         "Inteligența Artificială neuro-simbolică - Curs 1\nCăutare informată, euristică admisibilă și "
+         "rețele neuronale combinate cu reguli logice."},
+        {"GAL", "lab4", ".pdf",
+         "Grafică pe calculator - Laborator 4\nOpenGL: transformări geometrice, coordonate omogene, spațiu "
+         "vectorial, baza ortonormată, proiecții, shadere."},
+        {"SD", "sesiunea3", ".pdf",
+         "Programare competitivă - Sesiunea 3\nCodeforces: arbori de intervale (segment tree), Fenwick, RMQ cu "
+         "sparse table, LCA, programare dinamică pe biți."},
+        {"ASC", "lab3", ".pdf",
+         "Sisteme embedded - Laborator 3\nMicrocontrolerul ARM Cortex-M în limbaj de asamblare: registrii, "
+         "porti logice, complement față de 2, memorie cache."},
+    });
+}
