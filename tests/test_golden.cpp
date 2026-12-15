@@ -192,3 +192,24 @@ TEST(golden_itbi_shell_lab_stays) {
                      "procesul parinte primeste codul de terminare"),
              std::string("-"));
 }
+
+TEST(golden_daw_publish_lab_with_assembly) {
+    CHECK_EQ(verdict("Laborator DAW 8", ".pdf",
+                     "Laborator DAW: publicarea aplicatiei ASP.NET Core. The assembly is compiled automatically; "
+                     "each assembly contains metadata. Configure the controller and Razor views."),
+             std::string("DAW"));
+}
+
+TEST(golden_af_closure_dijkstra_isomorphism) {
+    CHECK_EQ(verdict("Seminar", ".pdf",
+                     "Algoritmul Roy-Floyd calculeaza inchiderea tranzitiva a unui graf orientat; Dijkstra cu heap "
+                     "pe grafuri cu muchii ponderate; izomorfism de grafuri."),
+             std::string("AF"));
+}
+
+TEST(golden_sabd_hash_join_heap_tables) {
+    CHECK_EQ(verdict("Laborator", ".pdf",
+                     "Optimizarea cererilor in Oracle PL/SQL: hash join, tabele heap organized, cursoare explicite, "
+                     "BULK COLLECT si FORALL; forma normala a schemei."),
+             std::string("SABD"));
+}
