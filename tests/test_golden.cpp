@@ -36,8 +36,9 @@ TEST(golden_so_model) {
              std::string("SO"));
 }
 
-TEST(golden_so_by_filename_only) {
-    CHECK_EQ(verdict("so-lab-9", ".pdf", ""), std::string("SO"));
+TEST(golden_so_name_needs_support) {
+    CHECK_EQ(verdict("so-lab-9", ".pdf", ""), std::string("-"));
+    CHECK_EQ(verdict("so-lab-9", ".pdf", "Laborator 9: apeluri de sistem, fork si waitpid"), std::string("SO"));
 }
 
 TEST(golden_af_graph_homework) {
@@ -77,4 +78,49 @@ TEST(golden_non_uni_invoice_stays) {
 
 TEST(golden_photo_stays) {
     CHECK_EQ(verdict("WhatsApp Image 2026-11-21 at 04.22.00", ".jpeg", ""), std::string("-"));
+}
+
+TEST(golden_english_linux_devops_stays) {
+    CHECK_EQ(verdict("linux-guide", ".pdf",
+                     "A practical guide to Linux administration. The kernel schedules every thread and "
+                     "exposes services through each syscall. Open a shell, run bash scripts and use a pipe "
+                     "to connect processes. Avoid a deadlock by taking each mutex in a fixed order. "
+                     "POSIX defines fork for creating new processes. Container runtimes rely on these."),
+             std::string("-"));
+}
+
+TEST(golden_dotnet_job_ad_stays) {
+    CHECK_EQ(verdict("anunt-angajare", ".pdf",
+                     "Căutăm un dezvoltator .NET pentru echipa noastră din București. Cerințe: C#, "
+                     "ASP.NET Core MVC, Entity Framework, LINQ, SQL Server, Visual Studio, "
+                     "Dependency Injection. Oferim salariu competitiv și program flexibil."),
+             std::string("-"));
+}
+
+TEST(golden_ins_statistics_report_stays) {
+    CHECK_EQ(verdict("raport-ins", ".pdf",
+                     "Institutul Național de Statistică. Distribuția populației pe grupe de vârstă "
+                     "arată o îmbătrânire accentuată. Dispersia veniturilor între regiuni a crescut, "
+                     "iar densitatea populației este mai mare în zonele urbane. Eșantionul cuprinde "
+                     "12000 de gospodării; statistica rezultată urmează o repartiție aproape normală."),
+             std::string("-"));
+}
+
+TEST(golden_extension_or_name_alone_stays) {
+    CHECK_EQ(verdict("IMG_PS_2025", ".jpg", ""), std::string("-"));
+    CHECK_EQ(verdict("setup", ".sh", "#!/bin/bash\napt-get update\n"), std::string("-"));
+    CHECK_EQ(verdict("backup", ".sql", "INSERT INTO users VALUES (1, 'ana');"), std::string("-"));
+}
+
+TEST(golden_haskell_source_file) {
+    CHECK_EQ(verdict("tema", ".hs",
+                     "module Main where\nimport Data.Maybe\nmain = putStrLn (show (fmap (+1) (Just 2)))"),
+             std::string("PF"));
+}
+
+TEST(golden_sabd_sql_lab_file) {
+    CHECK_EQ(verdict("lab3", ".sql",
+                     "DECLARE v emp%ROWTYPE; BEGIN SELECT * INTO v FROM emp WHERE ROWNUM=1; "
+                     "DBMS_OUTPUT.PUT_LINE(v.ename); END;"),
+             std::string("SABD"));
 }
