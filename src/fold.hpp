@@ -10,6 +10,7 @@ namespace fsolve {
 // letting `out` grow past `max_out` bytes:
 //  - ASCII letters are lowercased; '-' and '_' become spaces;
 //  - Romanian letters (ă â î ș ț, also the cedilla forms ş ţ) become a a i s t;
+//  - combining marks U+0300-036F and soft hyphen are dropped; fi/fl ligatures expand;
 //  - every other non-ASCII code point and every control char becomes a space;
 //  - runs of spaces collapse to one, and leading spaces of `out` are dropped.
 void fold_append(std::string_view utf8, std::string& out, size_t max_out);
