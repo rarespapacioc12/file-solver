@@ -106,6 +106,25 @@ TEST(extract_docx_file_via_extract_text) {
     CHECK(r.text.find("xmlnsjunk") == std::string::npos);
 }
 
+TEST(extract_reads_beginning_of_huge_docx_body) {
+    std::string body = "<w:document><w:p><w:t>Programare functionala Haskell</w:t></w:p>";
+    const std::string filler = "<w:p><w:t>filler</w:t></w:p>";
+    while (body.size() < 1500000) body += filler;
+    body += "</w:document>";
+    mz_zip_archive z{};
+    mz_zip_writer_init_heap(&z, 0, 0);
+    mz_zip_writer_add_mem(&z, "word/document.xml", body.data(), body.size(), MZ_DEFAULT_COMPRESSION);
+    void* buf = nullptr;
+    size_t len = 0;
+    mz_zip_writer_finalize_heap_archive(&z, &buf, &len);
+    mz_zip_writer_end(&z);
+    std::string out;
+    zip_text_append(buf, len, out, 65536, true);
+    mz_free(buf);
+    CHECK(out.find("programare functionala haskell") != std::string::npos);
+    CHECK(out.size() <= 65536);
+}
+
 TEST(extract_binary_strings_finds_ascii_and_utf16_runs) {
     std::string b("\x00\x01Sisteme de operare\x00\x02", 22);
     for (char c : std::string("fork() apel")) {

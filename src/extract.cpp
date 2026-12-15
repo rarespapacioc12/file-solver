@@ -192,7 +192,25 @@ void zip_entries_append(mz_zip_archive& zip, std::string& out, size_t max_out, b
             fold_append(" ", out, max_out);
             if (!markup && !is_plain_ext(ext)) continue;
         }
-        if (st.m_uncomp_size > kMaxEntry) continue;
+        if (st.m_uncomp_size > kMaxEntry) {
+            // Big entry (e.g. a long docx body): stream only its beginning, bounded memory.
+            // Markup needs more raw bytes per character of text than plain entries.
+            const size_t limit = max_out * (markup ? 8 : 2);
+            std::string head;
+            mz_zip_reader_extract_iter_state* it = mz_zip_reader_extract_iter_new(&zip, i, 0);
+            if (!it) continue;
+            char chunk[16 * 1024];
+            while (head.size() < limit) {
+                const size_t got = mz_zip_reader_extract_iter_read(it, chunk, std::min(sizeof chunk, limit - head.size()));
+                if (got == 0) break;
+                head.append(chunk, got);
+            }
+            mz_zip_reader_extract_iter_free(it);
+            if (markup) strip_xml_append(head, out, max_out);
+            else fold_append(head, out, max_out);
+            fold_append(" ", out, max_out);
+            continue;
+        }
         size_t len = 0;
         void* p = mz_zip_reader_extract_to_heap(&zip, i, &len, 0);
         if (!p) continue;
