@@ -174,6 +174,13 @@ int main() {
     }
 
     enter_background_mode();
+    // Watch mode owns the shared state (log, seen caches): take the single-instance
+    // mutex before touching any of it.
+    HANDLE mutex = nullptr;
+    if (!args.once) {
+        mutex = CreateMutexW(nullptr, FALSE, L"Local\\FileSolver.Watcher");
+        if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;  // already running
+    }
     const fs::path data = known_folder(FOLDERID_LocalAppData) / L"FileSolver";
     std::error_code ec;
     fs::create_directories(data, ec);
@@ -191,9 +198,20 @@ int main() {
     }
     if (cfg.downloads.empty()) cfg.downloads = known_folder(FOLDERID_Downloads);
 
-    const fs::path seen_file = data / L"seen.txt";
+    const uint64_t fp = fnv1a(cfg_text.data(), cfg_text.size()) ^ kCacheVersion;
+    wchar_t seen_name[48];
+    std::swprintf(seen_name, std::size(seen_name), L"seen-%016llx.txt", static_cast<unsigned long long>(fp));
+    const fs::path seen_file = data / seen_name;
+    if (mutex) {
+        // Only the single watcher may prune: other seen files belong to old configs.
+        for (fs::directory_iterator it(data, ec), end; !ec && it != end; it.increment(ec)) {
+            const std::wstring n = it->path().filename().wstring();
+            if (n != seen_name && n.starts_with(L"seen") && n.ends_with(L".txt")) fs::remove(it->path(), ec);
+        }
+        ec.clear();
+    }
     if (args.rescan) fs::remove(seen_file, ec);
-    SeenCache cache(seen_file, fnv1a(cfg_text.data(), cfg_text.size()) ^ kCacheVersion);
+    SeenCache cache(seen_file, fp);
     Sorter sorter(cfg, cache, args.dry_run);
 
     if (args.once) {
@@ -202,8 +220,6 @@ int main() {
         return 0;
     }
 
-    HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\FileSolver.Watcher");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;  // already running
     if (args.autostart) Sleep(kAutostartDelayMs);           // let login settle first
     log_line("watching " + path_utf8(cfg.downloads));
     watch_downloads(cfg.downloads, sorter);
