@@ -28,6 +28,7 @@ set(FSOLVE_SOURCES
   src/seen_cache.cpp
   src/log.cpp
   src/sorter.cpp
+  src/watcher.cpp
 )
 set(FSOLVE_TESTS
   tests/test_main.cpp
@@ -41,6 +42,7 @@ set(FSOLVE_TESTS
   tests/test_mover.cpp
   tests/test_seen_cache.cpp
   tests/test_sorter.cpp
+  tests/test_watcher.cpp
 )
 
 add_library(fsolve_core STATIC ${FSOLVE_SOURCES})
@@ -54,3 +56,17 @@ target_include_directories(filesolver_tests PRIVATE tests)
 target_compile_definitions(filesolver_tests PRIVATE FSOLVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(filesolver_tests PRIVATE fsolve_core)
 add_test(NAME unit COMMAND filesolver_tests)
+# Console tool: --once, --dry-run, --install, --uninstall
+add_executable(filesolver src/main.cpp)
+target_compile_definitions(filesolver PRIVATE FSOLVE_CONSOLE=1)
+target_link_libraries(filesolver PRIVATE fsolve_core)
+
+# Windowless background watcher (started at login)
+add_executable(filesolverw WIN32 src/main.cpp)
+target_link_libraries(filesolverw PRIVATE fsolve_core)
+
+# Keep a copy of the config next to the build outputs for local runs.
+configure_file(config/subjects.cfg ${CMAKE_BINARY_DIR}/subjects.cfg COPYONLY)
+
+install(TARGETS filesolver filesolverw RUNTIME DESTINATION .)
+install(FILES config/subjects.cfg DESTINATION .)
