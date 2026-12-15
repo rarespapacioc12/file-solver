@@ -73,8 +73,9 @@ Outcome Sorter::handle(const fs::path& file) {
         const Extracted ex = extract_text(file, ext, xopt_);
         const Decision d = clf_.classify(fold(path_utf8(file.stem())), ext, ex.text);
         const std::string why = describe(cfg_, d);
-        if (d.subject < 0) {
-            log_line("keep   " + name + "  " + why);
+        if (d.subject < 0 || cfg_.subjects[d.subject].keep) {
+            const std::string decoy = d.subject < 0 ? "" : "  (" + cfg_.subjects[d.subject].code + ")";
+            log_line("keep   " + name + decoy + "  " + why);
             if (!dry_run_ && ex.status != ExtractStatus::Failed) cache_.add(key);
             return Outcome::Kept;
         }

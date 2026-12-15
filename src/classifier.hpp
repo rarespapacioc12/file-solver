@@ -8,7 +8,7 @@
 namespace fsolve {
 
 struct Decision {
-    int subject = -1;         // index into Config::subjects; -1 = no subject won
+    int subject = -1;         // index into Config::subjects (may be a keep decoy); -1 = no subject won
     int best = 0;
     int second = 0;
     std::vector<int> scores;  // per subject

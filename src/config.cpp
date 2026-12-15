@@ -97,7 +97,9 @@ Config parse_config(std::string_view text) {
         const std::string_view val = trim(line.substr(eq + 1));
         if (cur) {
             if (key == "dest") {
-                cur->dest = utf8_path(val);
+                cur->keep = val == "keep";
+                cur->dest = cur->keep ? std::filesystem::path{} : utf8_path(val);
+                if (!cur->keep && val.empty()) fail("empty dest");
             } else if (key == "ext") {
                 std::string_view rest = val;
                 while (!rest.empty()) {
@@ -127,7 +129,7 @@ Config parse_config(std::string_view text) {
     }
     if (cfg.root.empty()) throw std::runtime_error("config: 'root' is required");
     for (const auto& s : cfg.subjects)
-        if (s.dest.empty()) throw std::runtime_error("config: [" + s.code + "] has no dest");
+        if (s.dest.empty() && !s.keep) throw std::runtime_error("config: [" + s.code + "] has no dest");
     return cfg;
 }
 

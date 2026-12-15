@@ -15,7 +15,8 @@ struct Keyword {
 
 struct Subject {
     std::string code;                 // "AF", "PS", ...
-    std::filesystem::path dest;       // relative to Config::root
+    std::filesystem::path dest;       // relative to Config::root; empty for a decoy
+    bool keep = false;                // decoy (`dest = keep`): competes in scoring, but its files stay put
     std::vector<std::string> exts;    // lowercase, with leading dot
     std::vector<Keyword> keywords;
 };

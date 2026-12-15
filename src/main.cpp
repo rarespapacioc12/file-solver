@@ -121,7 +121,7 @@ int explain_file(const Config& cfg, const fs::path& file) {
     std::printf("file: %s\nextract: %s, %zu folded bytes\n", path_utf8(file).c_str(), status, ex.text.size());
     for (size_t s = 0; s < cfg.subjects.size(); ++s) {
         if (d.scores[s] == 0) continue;
-        std::printf("\n%-6s %4d\n", cfg.subjects[s].code.c_str(), d.scores[s]);
+        std::printf("\n%-6s %4d%s\n", cfg.subjects[s].code.c_str(), d.scores[s], cfg.subjects[s].keep ? "  (decoy: keep)" : "");
         std::vector<const HitInfo*> mine;
         for (const HitInfo& h : hits)
             if (h.subject == static_cast<int>(s)) mine.push_back(&h);
@@ -131,6 +131,7 @@ int explain_file(const Config& cfg, const fs::path& file) {
     }
     std::printf("\nbest %d, second %d (min_score %d, min_margin %.2f)\n", d.best, d.second, cfg.min_score, cfg.min_margin);
     if (d.subject < 0) std::printf("verdict: keep (no subject passes the thresholds)\n");
+    else if (cfg.subjects[d.subject].keep) std::printf("verdict: keep (decoy %s wins)\n", cfg.subjects[d.subject].code.c_str());
     else std::printf("verdict: move -> %s\n", cfg.subjects[d.subject].code.c_str());
     return 0;
 }

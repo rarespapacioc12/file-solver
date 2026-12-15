@@ -79,3 +79,19 @@ TEST(sorter_retries_zero_byte_placeholder) {
     tst::write_file(p, "main = print 1\n");
     CHECK(s.handle(p) == Outcome::Moved);
 }
+
+TEST(sorter_decoy_winner_keeps_file_and_remembers_it) {
+    Fixture f;
+    f.cfg = parse_config("root = " + path_utf8(f.root) +
+                         "\n[PF]\ndest = PF\n6 haskell\n[ASC]\ndest = keep\n6 assembly\n6 registri\n");
+    tst::write_file(f.dl / "lab.txt", "assembly x86: registri, haskell");  // ASC 12 vs PF 6
+    tst::write_file(f.dl / "tema.txt", "haskell haskell assembly");        // PF 12 vs ASC 6
+    Sorter s(f.cfg, *f.cache, false);
+    CHECK(s.handle(f.dl / "lab.txt") == Outcome::Kept);
+    CHECK(fs::exists(f.dl / "lab.txt"));
+    CHECK(s.handle(f.dl / "lab.txt") == Outcome::Skipped);  // verdict cached like other keeps
+    CHECK(s.handle(f.dl / "tema.txt") == Outcome::Moved);
+    CHECK(fs::exists(f.root / "PF" / "tema.txt"));
+    CHECK(!fs::exists(f.root / "keep"));
+    CHECK_EQ(std::distance(fs::directory_iterator(f.root), fs::directory_iterator{}), 1);
+}

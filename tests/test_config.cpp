@@ -65,7 +65,10 @@ TEST(config_rejects_keyword_outside_section) {
 
 TEST(shipped_config_loads) {
     auto cfg = fsolve::load_config(FSOLVE_SOURCE_DIR "/config/subjects.cfg");
-    CHECK_EQ(cfg.subjects.size(), size_t(6));
+    CHECK_EQ(cfg.subjects.size(), size_t(18));
+    int real = 0;
+    for (const auto& s : cfg.subjects) real += !s.keep;
+    CHECK_EQ(real, 6);
     CHECK(!cfg.root.empty());
 }
 
@@ -93,4 +96,13 @@ TEST(config_rejects_trailing_junk_in_min_margin) {
     CHECK(throws_line("root = x\nmin_margin = 1.5abc\n", "line 2:"));
     auto cfg = parse_config("root = x\nmin_margin = 1.5\n");
     CHECK(cfg.min_margin == 1.5);
+}
+
+TEST(config_dest_keep_marks_decoy) {
+    auto cfg = parse_config("root = x\n[PF]\ndest = AN 2\\PF\n6 haskell\n[ASC]\ndest = keep\n6 assembly\n");
+    CHECK_EQ(cfg.subjects.size(), size_t(2));
+    CHECK(!cfg.subjects[0].keep);
+    CHECK(cfg.subjects[1].keep);
+    CHECK(cfg.subjects[1].dest.empty());
+    CHECK(throws_line("root = x\n[A]\ndest =\n", "line 3:"));
 }
