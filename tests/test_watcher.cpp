@@ -23,3 +23,12 @@ TEST(watcher_sort_existing_counts_outcomes) {
     CHECK(retry.empty());
     CHECK(fs::exists(root / "PF" / "tema.hs"));
 }
+
+TEST(watcher_sort_existing_reports_unlistable_dir_as_error) {
+    tst::TempDir t("watch");
+    const Config cfg = parse_config("root = " + path_utf8(t.path / "uni") + "\n[PF]\ndest = PF\next = .hs\n");
+    SeenCache cache(t.path / "seen.txt", 1);
+    Sorter sorter(cfg, cache, false);
+    const SortStats st = sort_existing(t.path / "does-not-exist", sorter, nullptr);
+    CHECK_EQ(st.errors, 1);
+}

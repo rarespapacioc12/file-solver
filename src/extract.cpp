@@ -109,7 +109,19 @@ public:
         if (t == 0 || t >= tmp.size()) return;
         tmp.resize(t);
         tmp += L"fsolve_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(++counter) + L".pdf";
-        if (CreateHardLinkW(tmp.c_str(), file.c_str(), nullptr) || CopyFileW(file.c_str(), tmp.c_str(), FALSE)) {
+        if (CreateHardLinkW(tmp.c_str(), file.c_str(), nullptr)) {
+            temp_ = tmp;
+            path_ = tmp;
+            return;
+        }
+        WIN32_FILE_ATTRIBUTE_DATA fa;
+        constexpr uint64_t kMaxCopy = 256ull << 20;
+        if (!GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &fa) ||
+            ((static_cast<uint64_t>(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow) > kMaxCopy) {
+            too_big_ = true;
+            return;
+        }
+        if (CopyFileW(file.c_str(), tmp.c_str(), FALSE)) {
             temp_ = tmp;
             path_ = tmp;
         }
@@ -120,21 +132,39 @@ public:
     AnsiSafePath(const AnsiSafePath&) = delete;
     AnsiSafePath& operator=(const AnsiSafePath&) = delete;
     const std::wstring& path() const { return path_; }
+    bool unusable() const { return too_big_; }  // no ANSI-safe path and too big to copy
 
 private:
     std::wstring path_, temp_;
+    bool too_big_ = false;
 };
 
 Extracted extract_pdf(const fs::path& file, const ExtractOptions& opt) {
     const AnsiSafePath safe(file);
+    if (safe.unusable()) {
+        Extracted f;
+        f.status = ExtractStatus::Failed;
+        return f;
+    }
     const std::wstring cmd = L"\"" + opt.pdftotext.wstring() + L"\" -q -l " + std::to_wstring(opt.pdf_pages) +
                              L" -enc UTF-8 \"" + safe.path() + L"\" -";
     const RunResult rr = run_capture(cmd, opt.max_text * 2, opt.pdf_timeout_ms);
     Extracted r;
-    // Exit code 1 = the file could not be opened: transient, don't cache a verdict.
-    if (!rr.started || rr.timed_out || rr.exit_code == 1) {
+    if (!rr.started || rr.timed_out) {
         r.status = ExtractStatus::Failed;
         return r;
+    }
+    // Exit 1 = pdftotext could not open/parse it. If we cannot read the file either
+    // (vanished, locked) that is transient: don't cache. Otherwise (encrypted,
+    // corrupt, not really a PDF) it will not change: judge by name, cacheable.
+    if (rr.exit_code == 1) {
+        HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            r.status = ExtractStatus::Failed;
+            return r;
+        }
+        CloseHandle(h);
     }
     // Other non-zero exits (encrypted/corrupt PDF) still yield a usable verdict: by name.
     r.text.reserve(opt.max_text);

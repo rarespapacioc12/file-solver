@@ -223,3 +223,13 @@ TEST(extract_pdf_unopenable_is_failed_not_cached) {
     auto r = extract_text(t.path / "missing.pdf", ".pdf", o);
     CHECK(r.status == ExtractStatus::Failed);
 }
+
+TEST(extract_pdf_not_a_pdf_is_ok_and_cacheable) {
+    tst::TempDir t("extract");
+    tst::write_file(t.path / "fake.pdf", "this is not a pdf at all");
+    ExtractOptions o;
+    o.pdftotext = L"pdftotext.exe";
+    auto r = extract_text(t.path / "fake.pdf", ".pdf", o);
+    CHECK(r.status == ExtractStatus::Ok);
+    CHECK(r.text.empty());
+}

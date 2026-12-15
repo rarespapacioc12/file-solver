@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <algorithm>
 #include <iterator>
+#include <chrono>
 
 #ifndef FSOLVE_CONSOLE
 #define FSOLVE_CONSOLE 0
@@ -48,6 +49,23 @@ fs::path exe_dir() {
     wchar_t buf[4096];
     const DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
     return fs::path(std::wstring(buf, n)).parent_path();
+}
+
+// Leftover temp copies of PDFs (from a crashed run), older than an hour.
+void clean_stale_temp_files() {
+    wchar_t buf[MAX_PATH + 2];
+    const DWORD n = GetTempPathW(static_cast<DWORD>(std::size(buf)), buf);
+    if (n == 0 || n >= std::size(buf)) return;
+    const fs::path dir(std::wstring(buf, n));
+    std::error_code ec;
+    const auto limit = fs::file_time_type::clock::now() - std::chrono::hours(1);
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::wstring name = it->path().filename().wstring();
+        std::error_code e2;
+        if (name.starts_with(L"fsolve_") && name.ends_with(L".pdf") && it->is_regular_file(e2) &&
+            fs::last_write_time(it->path(), e2) < limit && !e2)
+            fs::remove(it->path(), e2);
+    }
 }
 
 bool set_autostart(bool on) {
@@ -203,6 +221,7 @@ int main() {
     std::swprintf(seen_name, std::size(seen_name), L"seen-%016llx.txt", static_cast<unsigned long long>(fp));
     const fs::path seen_file = data / seen_name;
     if (mutex) {
+        clean_stale_temp_files();
         // Only the single watcher may prune: other seen files belong to old configs.
         for (fs::directory_iterator it(data, ec), end; !ec && it != end; it.increment(ec)) {
             const std::wstring n = it->path().filename().wstring();
@@ -216,8 +235,9 @@ int main() {
 
     if (args.once) {
         log_line(std::string(args.dry_run ? "dry run" : "sorting") + " " + path_utf8(cfg.downloads));
-        log_line("done: " + describe(sort_existing(cfg.downloads, sorter, nullptr)));
-        return 0;
+        const SortStats st = sort_existing(cfg.downloads, sorter, nullptr);
+        log_line("done: " + describe(st));
+        return st.errors > 0 ? 1 : 0;
     }
 
     if (args.autostart) Sleep(kAutostartDelayMs);           // let login settle first

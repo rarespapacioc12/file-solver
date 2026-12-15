@@ -25,6 +25,10 @@ SortStats sort_existing(const fs::path& dir, Sorter& sorter, std::vector<fs::pat
          !ec && it != end; it.increment(ec))
         files.push_back(it->path());
     SortStats st;
+    if (ec) {
+        log_line("cannot list " + path_utf8(dir) + ": " + ec.message());
+        ++st.errors;
+    }
     for (const auto& f : files) {
         switch (sorter.handle(f)) {
             case Outcome::Moved: ++st.moved; break;
@@ -46,6 +50,11 @@ bool watch_downloads(const fs::path& dir, Sorter& sorter, unsigned quiet_ms) {
     }
     OVERLAPPED ov{};
     ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!ov.hEvent) {
+        log_line("CreateEvent failed");
+        CloseHandle(h);
+        return false;
+    }
     alignas(8) static BYTE buf[32 * 1024];
     const DWORD filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
     auto arm = [&] {
@@ -79,7 +88,12 @@ bool watch_downloads(const fs::path& dir, Sorter& sorter, unsigned quiet_ms) {
             for (const auto& [name, p] : pending) next = std::min(next, p.due);
             wait = next <= now ? 0 : static_cast<DWORD>(std::min<ULONGLONG>(next - now, kMaxBackoffMs));
         }
-        if (WaitForSingleObject(ov.hEvent, wait) == WAIT_OBJECT_0) {
+        const DWORD wr = WaitForSingleObject(ov.hEvent, wait);
+        if (wr == WAIT_FAILED) {
+            log_line("wait failed; exiting");
+            break;
+        }
+        if (wr == WAIT_OBJECT_0) {
             DWORD bytes = 0;
             if (GetOverlappedResult(h, &ov, &bytes, FALSE) && bytes > 0) {
                 auto* p = reinterpret_cast<FILE_NOTIFY_INFORMATION*>(buf);

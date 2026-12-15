@@ -10,14 +10,16 @@ FILE* g_file = nullptr;
 bool g_echo = false;
 fs::path g_path;
 constexpr long kMaxLogBytes = 1L << 20;
+bool g_rotate_ok = true;  // cleared when a rename fails (another process holds the log)
 
 // Moves a log over 1 MB to "<file>.old" (replacing any previous one).
-void rotate(const fs::path& file) {
+bool rotate(const fs::path& file) {
     std::error_code ec;
     fs::path old = file;
     old += L".old";
     fs::remove(old, ec);
     fs::rename(file, old, ec);
+    return !ec;
 }
 }  // namespace
 
@@ -25,6 +27,7 @@ void log_init(const fs::path& file, bool echo) {
     log_close();
     g_echo = echo;
     g_path = file;
+    g_rotate_ok = true;
     std::error_code ec;
     const auto size = fs::file_size(file, ec);
     if (!ec && size > static_cast<uintmax_t>(kMaxLogBytes)) rotate(file);
@@ -40,9 +43,9 @@ void log_line(std::string_view msg) {
     if (g_file) {
         std::fprintf(g_file, "[%s] %.*s\n", stamp, static_cast<int>(msg.size()), msg.data());
         std::fflush(g_file);
-        if (std::ftell(g_file) > kMaxLogBytes) {
+        if (g_rotate_ok && std::ftell(g_file) > kMaxLogBytes) {
             std::fclose(g_file);
-            rotate(g_path);
+            if (!rotate(g_path)) g_rotate_ok = false;  // don't retry on every line
             g_file = _wfopen(g_path.c_str(), L"ab");
         }
     }
