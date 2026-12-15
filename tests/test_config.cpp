@@ -65,10 +65,10 @@ TEST(config_rejects_keyword_outside_section) {
 
 TEST(shipped_config_loads) {
     auto cfg = fsolve::load_config(FSOLVE_SOURCE_DIR "/config/subjects.cfg");
-    CHECK_EQ(cfg.subjects.size(), size_t(18));
+    CHECK_EQ(cfg.subjects.size(), size_t(32));
     int real = 0;
     for (const auto& s : cfg.subjects) real += !s.keep;
-    CHECK_EQ(real, 6);
+    CHECK_EQ(real, 27);
     CHECK(!cfg.root.empty());
 }
 

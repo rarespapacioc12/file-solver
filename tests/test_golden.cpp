@@ -138,8 +138,8 @@ TEST(golden_sabd_sql_lab_file) {
              std::string("SABD"));
 }
 
-TEST(golden_asc_lab_stays) {
-    // Year-1 ASC lab: mentions "sisteme de operare" but the ASC decoy must win.
+TEST(golden_asc_lab_moves) {
+    // Year-1 ASC lab: mentions "sisteme de operare" but must go to ASC, not SO.
     const char* text =
         "Arhitectura Sistemelor de Calcul\nLaborator - Partea 0x00\nBogdan Macovei\n"
         "Ruxandra Bălucea\nCristian Rusu\nOctombrie 2023\n3 Limbajul Assembly x86\n"
@@ -147,11 +147,10 @@ TEST(golden_asc_lab_stays) {
         "• veti intelege modul in care sistemul de operare interactioneaza cu un program;\n"
         "(veti putea programa sisteme de operare in timp real si sisteme de operare pentru "
         "microcontrollere);";
-    CHECK_EQ(verdict("ilovepdf_merged", ".pdf", text), std::string("-"));
-    CHECK_EQ(winner("ilovepdf_merged", ".pdf", text), std::string("ASC"));
+    CHECK_EQ(verdict("ilovepdf_merged", ".pdf", text), std::string("ASC"));
 }
 
-TEST(golden_sd_cheatsheet_stays) {
+TEST(golden_sd_cheatsheet_moves) {
     // Year-1 Structuri de Date: graph vocabulary must not drag it into AF.
     const char* text =
         "Structuri de Date — Cheatsheet de Examen\nBST (medie) AVL Treap Hash Trie\n"
@@ -159,8 +158,7 @@ TEST(golden_sd_cheatsheet_stays) {
         "Nr. muchii = n − 1. Suma numărului de fii peste toate nodurile = n − 1.\n"
         "Într-un arbore binar: #frunze = #(noduri cu 2 fii)+1; vârful are adâncime 0.\n"
         "Structuri de Date — Cheatsheet";
-    CHECK_EQ(verdict("cheatsheet_sd", ".pdf", text), std::string("-"));
-    CHECK_EQ(winner("cheatsheet_sd", ".pdf", text), std::string("SD"));
+    CHECK_EQ(verdict("cheatsheet_sd", ".pdf", text), std::string("SD"));
 }
 
 TEST(golden_so_syscalls_lab_moves) {
@@ -183,14 +181,15 @@ TEST(golden_python_docs_archive_stays) {
              std::string("-"));
 }
 
-TEST(golden_itbi_shell_lab_stays) {
-    // Year-1 ITBI shell lab (same LaTeX style as the SO labs, /home/student/itbi): no SO evidence.
+TEST(golden_itbi_shell_lab_moves) {
+    // Year-1 ITBI shell lab (same LaTeX style as the SO labs): shell vocabulary, no SO evidence.
     CHECK_EQ(verdict("lab4", ".pdf",
                      "Laboratorul 4\nShell\n1 Variabile\nVariabilele shell nu au tip (ex. întreg, caracter, "
                      "string, vector).\n$ a=2009\n$ a = 2009\nksh : a : not found\n$ echo $a\n"
                      "Comanda read poate fi folosita ca o metoda rapida de tokenizare.\n$ expr $b + 1\n"
-                     "procesul parinte primeste codul de terminare"),
-             std::string("-"));
+                     "procesul parinte primeste codul de terminare. Desi shell-ul nu ia in consideratie tipurile "
+                     "variabilelor, shell-ul le stocheaza ca string-uri.\n$ echo $c\n3"),
+             std::string("ITBI"));
 }
 
 TEST(golden_daw_publish_lab_with_assembly) {
@@ -212,4 +211,193 @@ TEST(golden_sabd_hash_join_heap_tables) {
                      "Optimizarea cererilor in Oracle PL/SQL: hash join, tabele heap organized, cursoare explicite, "
                      "BULK COLLECT si FORALL; forma normala a schemei."),
              std::string("SABD"));
+}
+
+// ---------------------------------------------------------------------------
+// All-years sorting: one realistic positive per course without one above.
+// ---------------------------------------------------------------------------
+
+TEST(golden_sai_groups_seminar) {
+    CHECK_EQ(verdict("Seminar 6", ".pdf",
+                     "Structuri algebrice în informatică — Seminar 6\nFie (G, ·) un grup abelian și H un subgrup "
+                     "al lui G. Arătați că orice morfism de grupuri f : Z → G este determinat de f(1). "
+                     "Determinați ordinul unui element din grupul simetric S4 și clasele de resturi modulo n."),
+             std::string("SAI"));
+}
+
+TEST(golden_cdi_series_course) {
+    CHECK_EQ(verdict("curs7", ".pdf",
+                     "Calcul diferențial și integral — Cursul 7\nSerii numerice. Criteriul raportului "
+                     "(d'Alembert) și criteriul radicalului (Cauchy). Serii de puteri: raza de convergență. "
+                     "Formula lui Taylor cu rest Lagrange."),
+             std::string("CDI"));
+}
+
+TEST(golden_tw_dom_lab_readme) {
+    CHECK_EQ(verdict("README", ".md",
+                     "# Laborator 7 - DOM\nFolosiți notele de curs ca să vă amintiți conceptele de bază de DOM și "
+                     "JavaScript. Completați funcția drawTable pentru a genera un tabel (element html) folosind "
+                     "JavaScript și DOM: document.getElementById('container').innerHTML, "
+                     "addEventListener('click', ...). Fișierele draw.html, style.css și draw.js."),
+             std::string("TW"));
+}
+
+TEST(golden_pa_lab_test_model) {
+    CHECK_EQ(verdict("Model test laborator 2023", ".pdf",
+                     "SERIILE 13, 14 și 15 – INFORMATICĂ\nMODEL DE SUBIECT PENTRU TESTUL DE LABORATOR LA DISCIPLINA "
+                     "“PROGRAMAREA ALGORITMILOR”\nSubiectul 1 – 4 p.\na) Scrieți o funcție citire_numere care "
+                     "returnează o listă de liste (numite subliste); se vor folosi tupluri și dicționare."),
+             std::string("PA"));
+}
+
+TEST(golden_gal_course_and_scans) {
+    CHECK_EQ(verdict("cheatsheet_gal", ".pdf",
+                     "Geometrie și algebră liniară\n1. Forme pătratice. Forma canonică prin metoda Gauss. "
+                     "Valori proprii și vectori proprii; polinomul caracteristic. Procedeul Gram-Schmidt dă o "
+                     "bază ortonormată a spațiului vectorial euclidian."),
+             std::string("GAL"));
+    // Seminar scans with no text: the teacher's "<code>.GAL.<series>" naming is enough.
+    CHECK_EQ(verdict("C3.GAL.15.2026", ".pdf", ""), std::string("GAL"));
+    CHECK_EQ(verdict("GAL", ".pdf", ""), std::string("-"));
+}
+
+TEST(golden_bd_course_vs_daw) {
+    CHECK_EQ(verdict("Curs_3", ".pdf",
+                     "BAZE DE DATE\nCURS 3\nDIAGRAME ENTITATE-RELAȚIE\nAlgoritmul pentru proiectarea Diagramei E/R\n"
+                     "1. identificarea entităţilor; stabilirea cheilor primare; cardinalitatea relațiilor.\n"
+                     "https://cezarabenegui.com/ cezara.benegui@fmi.unibuc.ro\nBAZE DE DATE CURS 3"),
+             std::string("BD"));
+}
+
+TEST(golden_bd_sql_lab_not_sabd) {
+    CHECK_EQ(verdict("Template_Laborator4", ".txt",
+                     "-- LABORATOR 4 - SAPTAMANA 6\n-- COMENZILE LMD, LDD SI LCD\nCREATE TABLE EMP_pnu AS SELECT * "
+                     "FROM employees;\nALTER TABLE emp_pnu ADD CONSTRAINT pk_emp_pnu PRIMARY KEY(employee_id);\n"
+                     "Pentru introducerea constrângerilor de integritate, executaţi instrucţiunile LDD; LMD: "
+                     "INSERT, UPDATE, DELETE. CREATE TABLE dept_pnu ..."),
+             std::string("BD"));
+}
+
+TEST(golden_lfa_pda_seminar) {
+    CHECK_EQ(verdict("Tema seminar_5 (2026)", ".pdf",
+                     "LFA seminar – gr 131-134, 151-152 (©MN 2026, FMI – UNIBUC)\n~ Temă seminar 5 ~\n"
+                     "EX_2: Construiți câte un automat pushdown pentru fiecare limbaj dat.\n"
+                     "EX_3: Construiți câte o gramatică independentă de context pentru fiecare limbaj dat."),
+             std::string("LFA"));
+}
+
+TEST(golden_poo_colocviu) {
+    CHECK_EQ(verdict("Colocviu_CTI_2025", ".pdf",
+                     "Programare orientată pe obiecte – Test de laborator\nTimp de lucru: 90 minute\nCerințe: "
+                     "ierarhie de clase cu funcții virtuale, constructor de copiere, supraîncărcarea operatorilor "
+                     "<< și >>, destructor virtual."),
+             std::string("POO"));
+}
+
+TEST(golden_generic_cpp_solution_stays) {
+    // C++ alone is not POO: SD/AF/LFA solutions are C++ too.
+    CHECK_EQ(verdict("main", ".cpp",
+                     "#include <iostream>\n#include <vector>\nusing namespace std;\nint main() {\n"
+                     "    int n; cin >> n; vector<int> v(n);\n    for (auto& x : v) cin >> x;\n"
+                     "    cout << v.size() << endl;\n    return 0;\n}\n"),
+             std::string("-"));
+}
+
+TEST(golden_lmc_prolog_lab) {
+    CHECK_EQ(verdict("Laborator02", ".pdf",
+                     "Laborator 2\nLogică matematică şi computaţională\nLaboratorul 2\nCuprins\n• Aritmetica în Prolog\n"
+                     "• Recursivitate în Prolog\n• Liste în Prolog\nMaterial suplimentar: Learn Prolog Now!"),
+             std::string("LMC"));
+}
+
+TEST(golden_ia_search_course) {
+    CHECK_EQ(verdict("curs3_ia", ".pdf",
+                     "Inteligență artificială — Curs 3\nCăutare informată. Algoritmul A*: f(n) = g(n) + h(n). "
+                     "O euristică admisibilă nu supraestimează costul până la nodul scop. Spațiul stărilor, "
+                     "starea scop, arborele de căutare. Jocuri: minimax și retezarea alpha-beta."),
+             std::string("IA"));
+}
+
+TEST(golden_aa_convex_hull) {
+    CHECK_EQ(verdict("Curs 4", ".pdf",
+                     "Algoritmi avansați — Curs 4. Geometrie computațională: acoperirea convexă a unei mulțimi de "
+                     "puncte (Graham scan, Jarvis march). Testul de orientare: viraj la stânga sau viraj la dreapta. "
+                     "Triangularea poligoanelor; diagrama Voronoi."),
+             std::string("AA"));
+}
+
+TEST(golden_flp_lambda_calculus) {
+    CHECK_EQ(verdict("curs5", ".pdf",
+                     "Fundamentele limbajelor de programare\nLambda-calcul fără tipuri: α-echivalență, "
+                     "β-reducție, forma normală. Strategii de evaluare: call-by-name și call-by-value. "
+                     "Numeralii Church. Semantica operațională small-step pentru limbajul IMP."),
+             std::string("FLP"));
+}
+
+TEST(golden_mds_course) {
+    CHECK_EQ(verdict("MDS_curs2", ".pdf",
+                     "Metode de dezvoltare software — Curs 2\nModelul în cascadă vs. metodologii agile. Scrum: "
+                     "product backlog, sprint planning, daily standup, retrospectivă. Integrare continuă cu "
+                     "GitHub Actions."),
+             std::string("MDS"));
+}
+
+TEST(golden_afia_regression_lab) {
+    CHECK_EQ(verdict("lab4", ".ipynb",
+                     "Algoritmi fundamentali pentru inteligența artificială — Laborator 4\nRegresie liniară și "
+                     "regresie logistică. Coborâre pe gradient (gradient descent) pentru funcția de pierdere. "
+                     "from sklearn.model_selection import train_test_split; setul de antrenare și validare "
+                     "încrucișată."),
+             std::string("AFIA"));
+}
+
+TEST(golden_paoj_java_lab) {
+    CHECK_EQ(verdict("Lab3", ".java",
+                     "import java.util.ArrayList;\nimport java.util.HashMap;\npublic class Main {\n"
+                     "    public static void main(String[] args) {\n        ArrayList<Integer> v = new ArrayList<>();\n"
+                     "        System.out.println(v.size());\n    }\n}\n"),
+             std::string("PAOJ"));
+    CHECK_EQ(verdict("curs1_paoj", ".pdf",
+                     "Programare avansată pe obiecte în Java — Curs 1. JVM, JDK, compilare și rulare. "
+                     "Clase, interfețe (implements), clase interne și clase anonime."),
+             std::string("PAOJ"));
+}
+
+TEST(golden_cc_complexity_course) {
+    CHECK_EQ(verdict("curs8", ".pdf",
+                     "Calculabilitate și complexitate — Curs 8\nClasa NP. Reduceri polinomiale. Teorema Cook-Levin: "
+                     "SAT este NP-complet. Problema opririi este indecidabilă (mașina Turing universală)."),
+             std::string("CC"));
+}
+
+TEST(golden_is_requirements_course) {
+    CHECK_EQ(verdict("Curs 3", ".pdf",
+                     "Inginerie software — Curs 3\nSpecificarea cerințelor: cerințe funcționale și cerințe "
+                     "nefuncționale. Diagrama cazurilor de utilizare și diagrame de secvență UML. Estimarea "
+                     "costurilor cu COCOMO."),
+             std::string("IS"));
+}
+
+TEST(golden_ssi_crypto_course) {
+    CHECK_EQ(verdict("SSI_curs6", ".pdf",
+                     "Securitatea sistemelor informatice — Curs 6\nCriptografie cu cheie publică: RSA, schimbul de "
+                     "chei Diffie-Hellman, semnături digitale și certificate digitale (PKI). Atacuri: SQL injection, "
+                     "XSS, buffer overflow."),
+             std::string("SSI"));
+}
+
+TEST(golden_pa_caesar_exercise_not_ssi) {
+    // Caesar-cipher exercises are classic Python (PA) homework, not security material.
+    CHECK_EQ(verdict("tema", ".py",
+                     "# Cifrul lui Cezar: criptare si decriptare\ndef cripteaza(text, k):\n    return ''.join(chr(...))\n"
+                     "# decriptare prin forta bruta; cifrul Vigenere ramane tema"),
+             std::string("-"));
+}
+
+TEST(golden_elective_crypto_stays) {
+    // Year-3 elective "Protocoale criptografice" must not land in SSI.
+    CHECK_EQ(verdict("curs2", ".pdf",
+                     "Protocoale criptografice — Curs 2. Protocoale de schimb de chei: Diffie-Hellman, semnături "
+                     "digitale, criptografie cu chei publice (RSA)."),
+             std::string("-"));
 }
