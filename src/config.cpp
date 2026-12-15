@@ -68,13 +68,18 @@ Config parse_config(std::string_view text) {
             continue;
         }
 
-        if (std::isdigit(static_cast<unsigned char>(line.front())) || (line.starts_with("name") && line.size() > 4 && is_space(line[4]))) {
+        if (std::isdigit(static_cast<unsigned char>(line.front())) || line.front() == '!' ||
+            (line.starts_with("name") && line.size() > 4 && is_space(line[4]))) {
             if (!cur) fail("keyword outside a [SUBJECT] section");
             Keyword kw;
             std::string_view rest = line;
             if (rest.starts_with("name") && rest.size() > 4 && is_space(rest[4])) {
                 kw.name_only = true;
                 rest = trim(rest.substr(4));
+            }
+            if (rest.starts_with('!')) {
+                kw.anchor = true;
+                rest.remove_prefix(1);
             }
             const size_t sp = find_space(rest);
             if (sp == std::string_view::npos) fail("expected '<weight> <pattern>'");

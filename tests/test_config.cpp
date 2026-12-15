@@ -106,3 +106,22 @@ TEST(config_dest_keep_marks_decoy) {
     CHECK(cfg.subjects[1].dest.empty());
     CHECK(throws_line("root = x\n[A]\ndest =\n", "line 3:"));
 }
+
+TEST(config_bang_marks_anchor_keywords) {
+    const auto c = parse_config("root = x\n[GAL]\ndest = g\n!10 geometrie analitica\n3 vectori\n"
+                                  "name !6 gal.15\nname 6 gal\n");
+    const auto& k = c.subjects.at(0).keywords;
+    CHECK_EQ(k.size(), size_t(4));
+    if (k.size() == 4) {
+        CHECK(k[0].anchor && !k[0].name_only && k[0].weight == 10 && k[0].pattern == "geometrie analitica");
+        CHECK(!k[1].anchor);
+        CHECK(k[2].anchor && k[2].name_only && k[2].weight == 6 && k[2].pattern == "gal.15");
+        CHECK(!k[3].anchor && k[3].name_only);
+    }
+    bool threw = false;
+    try { parse_config("root = x\n[A]\ndest = a\n!x pattern\n"); } catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+    threw = false;
+    try { parse_config("root = x\n[A]\ndest = a\n!!3 pattern\n"); } catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+}

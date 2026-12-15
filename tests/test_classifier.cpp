@@ -7,8 +7,8 @@ using namespace fsolve;
 static const Config& test_cfg() {
     static const Config cfg = parse_config(
         "root = C:\\uni\nmin_score = 8\nmin_margin = 1.5\n"
-        "[AF]\ndest = AF\n5 dijkstra\n3 graf*\nname 8 af\n"
-        "[PF]\ndest = PF\next = .hs\n6 haskell\n4 functor*\n");
+        "[AF]\ndest = AF\n!5 dijkstra\n3 graf*\nname 8 af\nname !2 af-lab\n"
+        "[PF]\ndest = PF\next = .hs\n!6 haskell\n4 functor*\n");
     return cfg;
 }
 
@@ -28,19 +28,63 @@ TEST(classifier_leaves_weak_evidence_alone) {
 }
 
 TEST(classifier_caps_repeated_keyword) {
-    auto d = run("x", ".txt", "graf graf graf graf graf");
-    CHECK_EQ(d.scores[0], 9);
+    auto d = run("x", ".txt", "graf graf graf graf graf dijkstra");
+    CHECK_EQ(d.scores[0], 14);
     CHECK_EQ(d.subject, 0);
 }
 
 TEST(classifier_uses_extension) {
-    auto d = run("tema", ".hs", "");
-    CHECK_EQ(d.subject, 1);
-    CHECK_EQ(d.scores[1], 10);
+    auto d = run("tema", ".hs", "functori");
+    CHECK_EQ(d.scores[1], 14);
+    CHECK_EQ(d.subject, -1);  // no anchor
+    CHECK_EQ(run("tema", ".hs", "haskell").subject, 1);
 }
 
 TEST(classifier_counts_name_keywords) {
-    CHECK_EQ(run("af-lab-3", ".pdf", "").subject, 0);
+    const Decision d = run("af-lab-3", ".pdf", "");
+    CHECK_EQ(d.scores[0], 10);
+    CHECK(d.anchored[0]);  // `name !2 af-lab`
+    CHECK_EQ(d.subject, 0);
+}
+
+TEST(classifier_without_anchor_never_moves) {
+    // 12 points of generic evidence, well over min_score and margin, but no anchor.
+    const Decision d = run("af", ".pdf", "graf graf");
+    CHECK_EQ(d.scores[0], 14);
+    CHECK(!d.anchored[0]);
+    CHECK_EQ(d.subject, -1);
+    CHECK_EQ(d.no_anchor, 0);
+    // The same file with one anchor hit moves.
+    CHECK_EQ(run("af", ".pdf", "graf graf dijkstra").subject, 0);
+    // An anchor in the file name counts too.
+    CHECK_EQ(run("Dijkstra", ".pdf", "graf").subject, 0);
+}
+
+TEST(classifier_non_anchor_hits_still_score_and_block) {
+    // PF's generic hits (functori, .hs) are not enough to move, but they still
+    // count as the runner-up against AF: 8 vs 14 fails the 1.5 margin.
+    const Decision d = run("x", ".hs", "dijkstra graf functori");
+    CHECK_EQ(d.scores[0], 8);
+    CHECK_EQ(d.scores[1], 14);
+    CHECK_EQ(d.subject, -1);
+    CHECK_EQ(d.no_anchor, 1);
+}
+
+TEST(classifier_blocked_winner_is_not_replaced_by_runner_up) {
+    // PF wins on generic hits but has no anchor; AF (anchored) is second: nothing moves.
+    const Decision d = run("x", ".hs", "functori functori functori dijkstra");
+    CHECK(d.scores[1] > d.scores[0]);
+    CHECK(d.anchored[0] && !d.anchored[1]);
+    CHECK_EQ(d.subject, -1);
+}
+
+TEST(classifier_decoys_need_no_anchor) {
+    const Config cfg = parse_config("root = x\nmin_score = 8\n[PF]\ndest = PF\n!6 haskell\n"
+                                    "[ASC]\ndest = keep\n6 assembly\n6 registri\n");
+    const Classifier clf(cfg);
+    const Decision d = clf.classify("x", ".txt", fold("assembly registri haskell"));
+    CHECK_EQ(d.subject, 1);  // the decoy wins: the file stays
+    CHECK_EQ(d.no_anchor, -1);
 }
 
 TEST(classifier_text_keywords_in_name_count_double) {
@@ -68,7 +112,8 @@ TEST(classifier_explain_lists_every_contribution) {
     if (graf) { CHECK_EQ(graf->subject, 0); CHECK_EQ(graf->hits, 3); CHECK_EQ(graf->points, 9); }
     const HitInfo* dij = find(HitSource::Text, "dijkstra");
     CHECK(dij != nullptr);
-    if (dij) { CHECK_EQ(dij->hits, 1); CHECK_EQ(dij->points, 5); }
+    if (dij) { CHECK_EQ(dij->hits, 1); CHECK_EQ(dij->points, 5); CHECK(dij->anchor); }
+    if (graf) CHECK(!graf->anchor);
     const HitInfo* hsk = find(HitSource::Filename, "haskell");
     CHECK(hsk != nullptr);
     if (hsk) { CHECK_EQ(hsk->subject, 1); CHECK_EQ(hsk->points, 12); }

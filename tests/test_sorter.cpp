@@ -16,7 +16,7 @@ struct Fixture {
     std::unique_ptr<SeenCache> cache;
     Fixture() {
         fs::create_directories(dl);
-        cfg = parse_config("root = " + path_utf8(root) + "\n[PF]\ndest = AN 2\\PF\next = .hs\n6 haskell\n");
+        cfg = parse_config("root = " + path_utf8(root) + "\n[PF]\ndest = AN 2\\PF\next = .hs\n!6 haskell\nname !1 tema\n");
         cache = std::make_unique<SeenCache>(t.path / "seen.txt", 1);
     }
 };
@@ -83,7 +83,7 @@ TEST(sorter_retries_zero_byte_placeholder) {
 TEST(sorter_decoy_winner_keeps_file_and_remembers_it) {
     Fixture f;
     f.cfg = parse_config("root = " + path_utf8(f.root) +
-                         "\n[PF]\ndest = PF\n6 haskell\n[ASC]\ndest = keep\n6 assembly\n6 registri\n");
+                         "\n[PF]\ndest = PF\n!6 haskell\n[ASC]\ndest = keep\n6 assembly\n6 registri\n");
     tst::write_file(f.dl / "lab.txt", "assembly x86: registri, haskell");  // ASC 12 vs PF 6
     tst::write_file(f.dl / "tema.txt", "haskell haskell assembly");        // PF 12 vs ASC 6
     Sorter s(f.cfg, *f.cache, false);

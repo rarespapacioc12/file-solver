@@ -70,6 +70,7 @@ TEST(golden_ps_random_variables) {
 
 TEST(golden_sabd_plsql) {
     CHECK_EQ(verdict("Lab 7", ".pdf",
+                     "Laborator 7 - Cursoare explicite\n"
                      "CREATE OR REPLACE PROCEDURE afiseaza IS\n CURSOR c IS SELECT * FROM emp;\n"
                      " v c%ROWTYPE;\nBEGIN\n OPEN c; FETCH c INTO v;\n DBMS_OUTPUT.PUT_LINE(v.nume);\n"
                      "EXCEPTION WHEN OTHERS THEN NULL;\nEND;"),
@@ -126,13 +127,16 @@ TEST(golden_extension_or_name_alone_stays) {
 }
 
 TEST(golden_haskell_source_file) {
+    // Bare code has no course anchor: it stays (see golden_bare_code_stays).
     CHECK_EQ(verdict("tema", ".hs",
+                     "-- Exercitiul 2: instante pentru clase de tipuri\n"
                      "module Main where\nimport Data.Maybe\nmain = putStrLn (show (fmap (+1) (Just 2)))"),
              std::string("PF"));
 }
 
 TEST(golden_sabd_sql_lab_file) {
     CHECK_EQ(verdict("lab3", ".sql",
+                     "-- Laborator 3: cursoare\n"
                      "DECLARE v emp%ROWTYPE; BEGIN SELECT * INTO v FROM emp WHERE ROWNUM=1; "
                      "DBMS_OUTPUT.PUT_LINE(v.ename); END;"),
              std::string("SABD"));
@@ -195,7 +199,8 @@ TEST(golden_itbi_shell_lab_moves) {
 TEST(golden_daw_publish_lab_with_assembly) {
     CHECK_EQ(verdict("Laborator DAW 8", ".pdf",
                      "Laborator DAW: publicarea aplicatiei ASP.NET Core. The assembly is compiled automatically; "
-                     "each assembly contains metadata. Configure the controller and Razor views."),
+                     "each assembly contains metadata. Configure the controller and Razor views.\n"
+                     "Dezvoltarea Aplicatiilor Web – Laborator 8"),
              std::string("DAW"));
 }
 
@@ -236,7 +241,7 @@ TEST(golden_cdi_series_course) {
 TEST(golden_tw_dom_lab_readme) {
     CHECK_EQ(verdict("README", ".md",
                      "# Laborator 7 - DOM\nFolosiți notele de curs ca să vă amintiți conceptele de bază de DOM și "
-                     "JavaScript. Completați funcția drawTable pentru a genera un tabel (element html) folosind "
+                     "JavaScript din [cursul 7](https://cs.unibuc.ro/~cechirita/tw/c7). Completați funcția drawTable pentru a genera un tabel (element html) folosind "
                      "JavaScript și DOM: document.getElementById('container').innerHTML, "
                      "addEventListener('click', ...). Fișierele draw.html, style.css și draw.js."),
              std::string("TW"));
@@ -353,6 +358,7 @@ TEST(golden_afia_regression_lab) {
 
 TEST(golden_paoj_java_lab) {
     CHECK_EQ(verdict("Lab3", ".java",
+                     "// Laborator 3: clase interne si clase anonime\n"
                      "import java.util.ArrayList;\nimport java.util.HashMap;\npublic class Main {\n"
                      "    public static void main(String[] args) {\n        ArrayList<Integer> v = new ArrayList<>();\n"
                      "        System.out.println(v.size());\n    }\n}\n"),
@@ -399,5 +405,22 @@ TEST(golden_elective_crypto_stays) {
     CHECK_EQ(verdict("curs2", ".pdf",
                      "Protocoale criptografice — Curs 2. Protocoale de schimb de chei: Diffie-Hellman, semnături "
                      "digitale, criptografie cu chei publice (RSA)."),
+             std::string("-"));
+}
+
+TEST(golden_bare_code_stays) {
+    // Source files with no course-specific (anchor) words stay in Downloads, however
+    // much generic Haskell / PL/SQL / Java they contain: a wrong move costs more.
+    CHECK_EQ(verdict("tema", ".hs",
+                     "module Main where\nimport Data.Maybe\nmain = putStrLn (show (fmap (+1) (Just 2)))"),
+             std::string("-"));
+    CHECK_EQ(verdict("lab3", ".sql",
+                     "DECLARE v emp%ROWTYPE; BEGIN SELECT * INTO v FROM emp WHERE ROWNUM=1; "
+                     "DBMS_OUTPUT.PUT_LINE(v.ename); END;"),
+             std::string("-"));
+    CHECK_EQ(verdict("Lab3", ".java",
+                     "import java.util.ArrayList;\nimport java.util.HashMap;\npublic class Main {\n"
+                     "    public static void main(String[] args) {\n        ArrayList<Integer> v = new ArrayList<>();\n"
+                     "        System.out.println(v.size());\n    }\n}\n"),
              std::string("-"));
 }

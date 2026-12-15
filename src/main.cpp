@@ -139,16 +139,21 @@ int explain_file(const Config& cfg, const fs::path& file) {
     std::printf("file: %s\nextract: %s, %zu folded bytes\n", path_utf8(file).c_str(), status, ex.text.size());
     for (size_t s = 0; s < cfg.subjects.size(); ++s) {
         if (d.scores[s] == 0) continue;
-        std::printf("\n%-6s %4d%s\n", cfg.subjects[s].code.c_str(), d.scores[s], cfg.subjects[s].keep ? "  (decoy: keep)" : "");
+        const char* tag = cfg.subjects[s].keep ? "  (decoy: keep)" : d.anchored[s] ? "  (anchored)" : "  (no anchor)";
+        std::printf("\n%-6s %4d%s\n", cfg.subjects[s].code.c_str(), d.scores[s], tag);
         std::vector<const HitInfo*> mine;
         for (const HitInfo& h : hits)
             if (h.subject == static_cast<int>(s)) mine.push_back(&h);
         std::stable_sort(mine.begin(), mine.end(), [](const HitInfo* a, const HitInfo* b) { return a->points > b->points; });
         for (const HitInfo* h : mine)
-            std::printf("  %+4d  %-5s x%d  %s\n", h->points, source_label(h->source), h->hits, h->pattern.c_str());
+            std::printf("  %+4d  %-5s x%d %c %s\n", h->points, source_label(h->source), h->hits, h->anchor ? '!' : ' ',
+                        h->pattern.c_str());
     }
     std::printf("\nbest %d, second %d (min_score %d, min_margin %.2f)\n", d.best, d.second, cfg.min_score, cfg.min_margin);
-    if (d.subject < 0) std::printf("verdict: keep (no subject passes the thresholds)\n");
+    if (d.no_anchor >= 0)
+        std::printf("verdict: keep (no anchor: %s passes the thresholds but no course-specific '!' keyword hit)\n",
+                    cfg.subjects[d.no_anchor].code.c_str());
+    else if (d.subject < 0) std::printf("verdict: keep (no subject passes the thresholds)\n");
     else if (cfg.subjects[d.subject].keep) std::printf("verdict: keep (decoy %s wins)\n", cfg.subjects[d.subject].code.c_str());
     else std::printf("verdict: move -> %s\n", cfg.subjects[d.subject].code.c_str());
     return 0;

@@ -11,6 +11,7 @@ struct Keyword {
     bool prefix = false;   // pattern was written with a trailing '*'
     int weight = 0;
     bool name_only = false;
+    bool anchor = false;   // written as `!<weight>`: course-specific evidence (see Classifier)
 };
 
 struct Subject {

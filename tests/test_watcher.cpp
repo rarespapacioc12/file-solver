@@ -12,7 +12,7 @@ TEST(watcher_sort_existing_counts_outcomes) {
     tst::write_file(dl / "tema.hs", "main = print 1");
     tst::write_file(dl / "lista.txt", "lapte oua");
     tst::write_file(dl / "x.pdf.crdownload", "x");
-    const Config cfg = parse_config("root = " + path_utf8(root) + "\n[PF]\ndest = PF\next = .hs\n");
+    const Config cfg = parse_config("root = " + path_utf8(root) + "\n[PF]\ndest = PF\next = .hs\nname !1 tema\n");
     SeenCache cache(t.path / "seen.txt", 1);
     Sorter sorter(cfg, cache, false);
     std::vector<fs::path> retry;
