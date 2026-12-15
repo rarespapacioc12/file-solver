@@ -51,20 +51,34 @@ fs::path exe_dir() {
     return fs::path(std::wstring(buf, n)).parent_path();
 }
 
-// Leftover temp copies of PDFs (from a crashed run), older than an hour.
+// True if no running process has this PID (and it is not ours).
+bool pid_is_dead(DWORD pid) {
+    if (pid == GetCurrentProcessId()) return false;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return GetLastError() != ERROR_ACCESS_DENIED;  // denied = exists
+    DWORD code = 0;
+    const bool alive = GetExitCodeProcess(h, &code) && code == STILL_ACTIVE;
+    CloseHandle(h);
+    return !alive;
+}
+
+// Leftover temp copies of PDFs (fsolve_<pid>_<n>.pdf) whose creating process is gone.
+// Not judged by mtime: hard links/copies inherit the download's old timestamp.
 void clean_stale_temp_files() {
     wchar_t buf[MAX_PATH + 2];
     const DWORD n = GetTempPathW(static_cast<DWORD>(std::size(buf)), buf);
     if (n == 0 || n >= std::size(buf)) return;
     const fs::path dir(std::wstring(buf, n));
     std::error_code ec;
-    const auto limit = fs::file_time_type::clock::now() - std::chrono::hours(1);
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         const std::wstring name = it->path().filename().wstring();
         std::error_code e2;
-        if (name.starts_with(L"fsolve_") && name.ends_with(L".pdf") && it->is_regular_file(e2) &&
-            fs::last_write_time(it->path(), e2) < limit && !e2)
-            fs::remove(it->path(), e2);
+        if (!name.starts_with(L"fsolve_") || !name.ends_with(L".pdf")) continue;
+        const wchar_t* p = name.c_str() + 7;
+        wchar_t* endp = nullptr;
+        const unsigned long pid = std::wcstoul(p, &endp, 10);
+        if (endp == p || *endp != L'_') continue;
+        if (it->is_regular_file(e2) && !e2 && pid_is_dead(static_cast<DWORD>(pid))) fs::remove(it->path(), e2);
     }
 }
 
@@ -225,7 +239,10 @@ int main() {
         // Only the single watcher may prune: other seen files belong to old configs.
         for (fs::directory_iterator it(data, ec), end; !ec && it != end; it.increment(ec)) {
             const std::wstring n = it->path().filename().wstring();
-            if (n != seen_name && n.starts_with(L"seen") && n.ends_with(L".txt")) fs::remove(it->path(), ec);
+            if (n != seen_name && n.starts_with(L"seen") && n.ends_with(L".txt")) {
+                std::error_code rec;  // a locked file must not stop the loop
+                fs::remove(it->path(), rec);
+            }
         }
         ec.clear();
     }

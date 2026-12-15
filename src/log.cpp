@@ -10,7 +10,8 @@ FILE* g_file = nullptr;
 bool g_echo = false;
 fs::path g_path;
 constexpr long kMaxLogBytes = 1L << 20;
-bool g_rotate_ok = true;  // cleared when a rename fails (another process holds the log)
+long g_rotate_at = kMaxLogBytes;  // size that triggers rotation; pushed out after a failed rename
+constexpr long kRetryGrowth = 256L << 10;
 
 // Moves a log over 1 MB to "<file>.old" (replacing any previous one).
 bool rotate(const fs::path& file) {
@@ -27,7 +28,7 @@ void log_init(const fs::path& file, bool echo) {
     log_close();
     g_echo = echo;
     g_path = file;
-    g_rotate_ok = true;
+    g_rotate_at = kMaxLogBytes;
     std::error_code ec;
     const auto size = fs::file_size(file, ec);
     if (!ec && size > static_cast<uintmax_t>(kMaxLogBytes)) rotate(file);
@@ -43,9 +44,11 @@ void log_line(std::string_view msg) {
     if (g_file) {
         std::fprintf(g_file, "[%s] %.*s\n", stamp, static_cast<int>(msg.size()), msg.data());
         std::fflush(g_file);
-        if (g_rotate_ok && std::ftell(g_file) > kMaxLogBytes) {
+        const long pos = std::ftell(g_file);
+        if (pos > g_rotate_at) {
             std::fclose(g_file);
-            if (!rotate(g_path)) g_rotate_ok = false;  // don't retry on every line
+            // On failure (another process holds the log) retry after 256 KB more growth.
+            g_rotate_at = rotate(g_path) ? kMaxLogBytes : pos + kRetryGrowth;
             g_file = _wfopen(g_path.c_str(), L"ab");
         }
     }

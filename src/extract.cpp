@@ -160,7 +160,10 @@ Extracted extract_pdf(const fs::path& file, const ExtractOptions& opt) {
     if (rr.exit_code == 1) {
         HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                nullptr, OPEN_EXISTING, 0, nullptr);
-        if (h == INVALID_HANDLE_VALUE) {
+        if (h == INVALID_HANDLE_VALUE || !is_ansi_clean(safe.path())) {
+            // Unreadable by us, or pdftotext was handed a path it cannot open (no
+            // short name / temp link): our failure, not the file's. Transient.
+            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
             r.status = ExtractStatus::Failed;
             return r;
         }
