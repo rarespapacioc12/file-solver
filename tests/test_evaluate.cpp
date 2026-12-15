@@ -40,6 +40,7 @@ TEST(evaluate_tally_counts_correct_wrong_undecided) {
 
 TEST(evaluate_totals_of_nothing) {
     const EvalTotals t = totals({});
+    CHECK_EQ(t.moved(), 0);
     CHECK(t.precision() == 1.0);
     CHECK(t.recall() == 0.0);
 }

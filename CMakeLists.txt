@@ -30,6 +30,7 @@ set(FSOLVE_SOURCES
   src/sorter.cpp
   src/watcher.cpp
   src/evaluate.cpp
+  src/cli.cpp
 )
 set(FSOLVE_TESTS
   tests/test_main.cpp
@@ -45,6 +46,7 @@ set(FSOLVE_TESTS
   tests/test_sorter.cpp
   tests/test_watcher.cpp
   tests/test_evaluate.cpp
+  tests/test_cli.cpp
 )
 
 add_library(fsolve_core STATIC ${FSOLVE_SOURCES})

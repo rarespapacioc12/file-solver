@@ -1,4 +1,5 @@
 #include "classifier.hpp"
+#include "cli.hpp"
 #include "config.hpp"
 #include "evaluate.hpp"
 #include "extract.hpp"
@@ -99,31 +100,14 @@ bool set_autostart(bool on) {
     return s == ERROR_SUCCESS;
 }
 
-struct Args {
-    bool once = false, dry_run = false, rescan = false, install = false, uninstall = false, autostart = false;
-    bool bad = false;
-    fs::path config, explain, evaluate;
-};
-
-Args parse_args() {
-    Args a;
+std::vector<std::wstring> command_line_args() {
+    std::vector<std::wstring> out;
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    for (int i = 1; i < argc; ++i) {
-        const std::wstring_view s = argv[i];
-        if (s == L"--once") a.once = true;
-        else if (s == L"--dry-run") a.dry_run = a.once = true;
-        else if (s == L"--rescan") a.rescan = true;
-        else if (s == L"--install") a.install = true;
-        else if (s == L"--uninstall") a.uninstall = true;
-        else if (s == L"--autostart") a.autostart = true;
-        else if (s == L"--config" && i + 1 < argc) a.config = argv[++i];
-        else if (s == L"--explain" && i + 1 < argc) a.explain = argv[++i];
-        else if (s == L"--evaluate" && i + 1 < argc) a.evaluate = argv[++i];
-        else a.bad = true;
-    }
+    if (!argv) return {L"--invalid-command-line"};  // never fall through to watch mode
+    for (int i = 1; i < argc; ++i) out.emplace_back(argv[i]);
     LocalFree(argv);
-    return a;
+    return out;
 }
 
 const char* source_label(HitSource s) {
@@ -212,9 +196,11 @@ int evaluate_dir(const Config& cfg, const fs::path& dir) {
         std::fflush(stdout);
     }
     const EvalTotals t = totals(results);
-    std::printf("\noverall: files %d, correct %d, wrong %d, undecided %d; precision %.1f%% (correct/moved), "
+    char precision[16] = "n/a";
+    if (t.moved() > 0) std::snprintf(precision, sizeof precision, "%.1f%%", 100.0 * t.precision());
+    std::printf("\noverall: files %d, correct %d, wrong %d, undecided %d; precision %s (correct/moved), "
                 "recall %.1f%% (correct/files)\n",
-                t.files, t.correct, t.wrong, t.undecided, 100.0 * t.precision(), 100.0 * t.recall());
+                t.files, t.correct, t.wrong, t.undecided, precision, 100.0 * t.recall());
     return 0;
 }
 
@@ -224,16 +210,19 @@ int main() {
 #if FSOLVE_CONSOLE
     SetConsoleOutputCP(CP_UTF8);
 #endif
-    const Args args = parse_args();
-    if (args.bad || (args.install && args.uninstall)) {
+    const Args args = parse_args(command_line_args());
+    const Mode mode = select_mode(args);
+    if (mode == Mode::Usage) {
         std::fprintf(stderr,
-                     "usage: filesolver [--once] [--dry-run] [--rescan] [--config FILE] [--install | --uninstall]\n"
+                     "usage: filesolver [--config FILE] [--autostart]          watch Downloads\n"
+                     "       filesolver [--config FILE] (--once | --dry-run) [--rescan]\n"
                      "       filesolver [--config FILE] --explain FILE\n"
                      "       filesolver [--config FILE] --evaluate DIR\n"
+                     "       filesolver --install | --uninstall\n"
                      "  (no flags)   watch Downloads and sort new files (use filesolverw.exe for no window)\n"
                      "  --once       sort what is in Downloads now, then exit\n"
                      "  --dry-run    like --once, but only print what would be moved\n"
-                     "  --rescan     forget files already judged as not uni material\n"
+                     "  --rescan     with --once/--dry-run: forget files already judged as not uni material\n"
                      "  --install    start filesolverw.exe (next to this exe) at login\n"
                      "  --uninstall  remove the login entry\n"
                      "  --explain    classify one file (no move) and show the keyword hits behind the scores\n"
@@ -241,28 +230,37 @@ int main() {
                      "               and report per-subject accuracy\n");
         return 64;
     }
-    if (args.install || args.uninstall) {
-        const bool ok = set_autostart(args.install);
-        std::printf("%s %s\n", args.install ? "autostart install" : "autostart removal", ok ? "ok" : "FAILED");
+    if (mode == Mode::Install || mode == Mode::Uninstall) {
+        const bool install = mode == Mode::Install;
+        const bool ok = set_autostart(install);
+        std::printf("%s %s\n", install ? "autostart install" : "autostart removal", ok ? "ok" : "FAILED");
         return ok ? 0 : 1;
     }
 
-    if (!args.explain.empty() || !args.evaluate.empty()) {
-        const fs::path cfg_path = args.config.empty() ? exe_dir() / L"subjects.cfg" : args.config;
+    if (mode == Mode::Explain || mode == Mode::Evaluate) {
+        const fs::path cfg_path = args.has_config ? args.config : exe_dir() / L"subjects.cfg";
+        Config cfg;
         try {
-            const Config cfg = load_config(cfg_path);
-            return args.explain.empty() ? evaluate_dir(cfg, args.evaluate) : explain_file(cfg, args.explain);
+            cfg = load_config(cfg_path);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "config error (%s): %s\n", path_utf8(cfg_path).c_str(), e.what());
             return 2;
         }
+        try {
+            return mode == Mode::Explain ? explain_file(cfg, args.explain) : evaluate_dir(cfg, args.evaluate);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "%s error: %s\n", mode == Mode::Explain ? "explain" : "evaluate", e.what());
+            return 3;
+        }
     }
+    if (mode != Mode::Once && mode != Mode::Watch) return 64;  // unreachable: every mode is handled above
+    const bool once = mode == Mode::Once;
 
     enter_background_mode();
     // Watch mode owns the shared state (log, seen caches): take the single-instance
     // mutex before touching any of it.
     HANDLE mutex = nullptr;
-    if (!args.once) {
+    if (!once) {
         mutex = CreateMutexW(nullptr, FALSE, L"Local\\FileSolver.Watcher");
         if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;  // already running
     }
@@ -271,7 +269,7 @@ int main() {
     fs::create_directories(data, ec);
     log_init(data / L"filesolver.log", FSOLVE_CONSOLE != 0);
 
-    const fs::path cfg_path = args.config.empty() ? exe_dir() / L"subjects.cfg" : args.config;
+    const fs::path cfg_path = args.has_config ? args.config : exe_dir() / L"subjects.cfg";
     std::string cfg_text;
     Config cfg;
     try {
@@ -303,7 +301,7 @@ int main() {
     SeenCache cache(seen_file, fp);
     Sorter sorter(cfg, cache, args.dry_run);
 
-    if (args.once) {
+    if (once) {
         log_line(std::string(args.dry_run ? "dry run" : "sorting") + " " + path_utf8(cfg.downloads));
         const SortStats st = sort_existing(cfg.downloads, sorter, nullptr);
         log_line("done: " + describe(st));

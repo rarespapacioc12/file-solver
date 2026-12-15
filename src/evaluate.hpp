@@ -30,7 +30,9 @@ void tally(const Config& cfg, int truth, const Decision& d, const std::string& f
 
 struct EvalTotals {
     int files = 0, correct = 0, wrong = 0, undecided = 0;
-    double precision() const { return correct + wrong ? double(correct) / (correct + wrong) : 1.0; }
+    int moved() const { return correct + wrong; }
+    // 1.0 when nothing would move: callers print "n/a" for that (see moved()).
+    double precision() const { return moved() ? double(correct) / moved() : 1.0; }
     double recall() const { return files ? double(correct) / files : 0.0; }
 };
 EvalTotals totals(const std::vector<SubjectEval>& subjects);
