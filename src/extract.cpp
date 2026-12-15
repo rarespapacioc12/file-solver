@@ -50,7 +50,8 @@ bool is_break_tag(std::string_view tag) {
     const size_t colon = tag.find(':');
     std::string_view local = colon == std::string_view::npos ? tag : tag.substr(colon + 1);
     local = local.substr(0, local.find_first_of(" /\t\r\n"));
-    return local == "p" || local == "br" || local == "tab" || local == "si" || local == "h" || local == "cr";
+    return local == "p" || local == "br" || local == "tab" || local == "si" || local == "h" || local == "cr" ||
+           local == "s" || local == "line-break" || local == "table-cell";
 }
 
 // Reads at most `limit` bytes; shares the file fully so we never block a writer.
@@ -171,31 +172,79 @@ void strip_xml_append(std::string_view xml, std::string& out, size_t max_out) {
     }
 }
 
-void zip_text_append(const void* data, size_t size, std::string& out, size_t max_out) {
+namespace {
+
+void zip_entries_append(mz_zip_archive& zip, std::string& out, size_t max_out, bool office) {
     constexpr mz_uint64 kMaxEntry = 1u << 20;
-    mz_zip_archive zip{};
-    if (!mz_zip_reader_init_mem(&zip, data, size, 0)) return;
     const mz_uint n = mz_zip_reader_get_num_files(&zip);
     for (mz_uint i = 0; i < n && out.size() < max_out; ++i) {
         mz_zip_archive_file_stat st;
         if (!mz_zip_reader_file_stat(&zip, i, &st) || st.m_is_directory) continue;
         const std::string_view name = st.m_filename;
-        fold_append(name, out, max_out);
-        fold_append(" ", out, max_out);
-        const bool xml = is_office_part(name);
-        const bool plain = is_plain_ext(ext_of_entry(name));
-        if ((!xml && !plain) || st.m_uncomp_size > kMaxEntry) continue;
+        const bool part = is_office_part(name);
+        const std::string ext = ext_of_entry(name);
+        const bool markup = part || ext == ".xml" || ext == ".html" || ext == ".htm";
+        if (office) {
+            if (!part) continue;
+        } else {
+            fold_append(name, out, max_out);
+            fold_append(" ", out, max_out);
+            if (!markup && !is_plain_ext(ext)) continue;
+        }
+        if (st.m_uncomp_size > kMaxEntry) continue;
         size_t len = 0;
         void* p = mz_zip_reader_extract_to_heap(&zip, i, &len, 0);
         if (!p) continue;
         const std::string_view body(static_cast<const char*>(p), len);
-        if (xml) strip_xml_append(body, out, max_out);
+        if (markup) strip_xml_append(body, out, max_out);
         else fold_append(body, out, max_out);
         fold_append(" ", out, max_out);
         mz_free(p);
     }
+}
+
+// miniz read callback over a Win32 file handle: only the central directory and
+// the entries we extract are read from disk.
+size_t file_read_cb(void* opaque, mz_uint64 ofs, void* buf, size_t n) {
+    HANDLE h = static_cast<HANDLE>(opaque);
+    LARGE_INTEGER pos;
+    pos.QuadPart = static_cast<LONGLONG>(ofs);
+    if (!SetFilePointerEx(h, pos, nullptr, FILE_BEGIN)) return 0;
+    size_t done = 0;
+    while (done < n) {
+        DWORD got = 0;
+        const DWORD want = static_cast<DWORD>(std::min<size_t>(n - done, 1u << 20));
+        if (!ReadFile(h, static_cast<char*>(buf) + done, want, &got, nullptr) || got == 0) break;
+        done += got;
+    }
+    return done;
+}
+
+}  // namespace
+
+void zip_text_append(const void* data, size_t size, std::string& out, size_t max_out, bool office) {
+    mz_zip_archive zip{};
+    if (!mz_zip_reader_init_mem(&zip, data, size, 0)) return;
+    zip_entries_append(zip, out, max_out, office);
     mz_zip_reader_end(&zip);
 }
+
+namespace {
+bool zip_file_text_append(const fs::path& file, uint64_t size, std::string& out, size_t max_out, bool office) {
+    HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    mz_zip_archive zip{};
+    zip.m_pRead = file_read_cb;
+    zip.m_pIO_opaque = h;
+    if (mz_zip_reader_init(&zip, size, 0)) {
+        zip_entries_append(zip, out, max_out, office);
+        mz_zip_reader_end(&zip);
+    }
+    CloseHandle(h);
+    return true;
+}
+}  // namespace
 
 void binary_strings_append(std::string_view b, std::string& out, size_t max_out) {
     constexpr size_t kMinRun = 5;  // shorter runs in binary data are mostly noise
@@ -246,13 +295,21 @@ Extracted extract_text(const fs::path& file, std::string_view ext, const Extract
     if (ec) { r.status = ExtractStatus::Failed; return r; }
     if (zip && size > opt.max_zip_bytes) return r;  // too big to open cheaply: name only
 
-    const uint64_t limit = plain ? opt.max_text * 2 : zip ? size : opt.max_scan_bytes;
-    std::string bytes;
-    if (!read_prefix(file, limit, bytes)) { r.status = ExtractStatus::Failed; return r; }
     r.text.reserve(opt.max_text);
-    if (plain) fold_append(bytes, r.text, opt.max_text);
-    else if (zip) zip_text_append(bytes.data(), bytes.size(), r.text, opt.max_text);
-    else binary_strings_append(bytes, r.text, opt.max_text);
+    if (zip) {
+        if (!zip_file_text_append(file, size, r.text, opt.max_text, ext != ".zip")) {
+            r.status = ExtractStatus::Failed;
+            return r;
+        }
+    } else {
+        std::string bytes;
+        if (!read_prefix(file, plain ? opt.max_text * 2 : opt.max_scan_bytes, bytes)) {
+            r.status = ExtractStatus::Failed;
+            return r;
+        }
+        if (plain) fold_append(bytes, r.text, opt.max_text);
+        else binary_strings_append(bytes, r.text, opt.max_text);
+    }
     r.status = ExtractStatus::Ok;
     return r;
 }

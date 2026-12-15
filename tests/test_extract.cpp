@@ -2,6 +2,8 @@
 #include "extract.hpp"
 #include "miniz.h"
 #include <cstring>
+#include <initializer_list>
+#include <utility>
 
 using namespace fsolve;
 namespace fs = std::filesystem;
@@ -36,13 +38,72 @@ TEST(extract_zip_reads_docx_body_plain_entries_and_names) {
     mz_zip_writer_end(&z);
 
     std::string out;
-    zip_text_append(buf, len, out, 100000);
+    zip_text_append(buf, len, out, 100000, false);
     mz_free(buf);
     CHECK(out.find("programare functionala in haskell") != std::string::npos);
     CHECK(out.find("putstrln") != std::string::npos);
     CHECK(out.find("src/main.hs") != std::string::npos);
     CHECK(out.find("blob.bin") != std::string::npos);
     CHECK(out.find("fork") == std::string::npos);
+}
+
+namespace {
+// Builds a zip in memory from (name, content) pairs.
+std::string make_zip(std::initializer_list<std::pair<const char*, const char*>> entries) {
+    mz_zip_archive z{};
+    mz_zip_writer_init_heap(&z, 0, 0);
+    for (const auto& [n, c] : entries) mz_zip_writer_add_mem(&z, n, c, std::strlen(c), MZ_DEFAULT_COMPRESSION);
+    void* buf = nullptr;
+    size_t len = 0;
+    mz_zip_writer_finalize_heap_archive(&z, &buf, &len);
+    mz_zip_writer_end(&z);
+    std::string r(static_cast<const char*>(buf), len);
+    mz_free(buf);
+    return r;
+}
+const std::initializer_list<std::pair<const char*, const char*>> kDocxParts = {
+    {"[Content_Types].xml", "<Types xmlnsjunk=\"x\">Override</Types>"},
+    {"word/styles.xml", "<w:styles xmlnsjunk=\"y\">Calibri</w:styles>"},
+    {"word/document.xml", "<w:document><w:p><w:t>Sisteme de operare</w:t></w:p></w:document>"},
+};
+}  // namespace
+
+TEST(extract_office_zip_reads_only_content_parts) {
+    const std::string z = make_zip(kDocxParts);
+    std::string out;
+    zip_text_append(z.data(), z.size(), out, 100000, true);
+    CHECK(out.find("sisteme de operare") != std::string::npos);
+    CHECK(out.find("xmlnsjunk") == std::string::npos);
+    CHECK(out.find("styles") == std::string::npos);
+    CHECK(out.find("content_types") == std::string::npos);
+}
+
+TEST(extract_plain_zip_strips_markup_of_xml_entries) {
+    const std::string z = make_zip({{"a.xml", "<p>Haskell</p>"}});
+    std::string out;
+    zip_text_append(z.data(), z.size(), out, 100000, false);
+    CHECK(out.find("haskell") != std::string::npos);
+    CHECK(out.find("<p>") == std::string::npos);
+    CHECK(out.find("a.xml") != std::string::npos);
+}
+
+TEST(extract_odf_breaks_words_at_spaces_tabs_cells) {
+    std::string out;
+    strip_xml_append("<text:p>a<text:s/>b<text:line-break/>c<text:tab/>d</text:p>"
+                     "<table:table-cell>e</table:table-cell><table:table-cell>f</table:table-cell>",
+                     out, 1000);
+    CHECK(out.find("a b c d") != std::string::npos);
+    CHECK(out.find("e f") != std::string::npos);
+}
+
+TEST(extract_docx_file_via_extract_text) {
+    tst::TempDir t("extract");
+    tst::write_file(t.path / "curs.docx", make_zip(kDocxParts));
+    ExtractOptions o;
+    auto r = extract_text(t.path / "curs.docx", ".docx", o);
+    CHECK(r.status == ExtractStatus::Ok);
+    CHECK(r.text.find("sisteme de operare") != std::string::npos);
+    CHECK(r.text.find("xmlnsjunk") == std::string::npos);
 }
 
 TEST(extract_binary_strings_finds_ascii_and_utf16_runs) {
