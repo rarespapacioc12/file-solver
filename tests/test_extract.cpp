@@ -1,0 +1,98 @@
+#include "check.hpp"
+#include "extract.hpp"
+#include "miniz.h"
+#include <cstring>
+
+using namespace fsolve;
+namespace fs = std::filesystem;
+
+TEST(extract_lower_ext) {
+    CHECK_EQ(lower_ext(L"A/B/Curs.PDF"), std::string(".pdf"));
+    CHECK_EQ(lower_ext(L"README"), std::string(""));
+    CHECK_EQ(lower_ext(L"x.tar.GZ"), std::string(".gz"));
+}
+
+TEST(extract_strip_xml_keeps_text_and_splits_paragraphs) {
+    std::string out;
+    strip_xml_append("<w:p><w:r><w:t>Dij</w:t></w:r><w:r><w:t>kstra</w:t></w:r></w:p>"
+                     "<w:p><w:t>Graf</w:t></w:p>",
+                     out, 1000);
+    CHECK_EQ(out, std::string("dijkstra graf "));
+}
+
+TEST(extract_zip_reads_docx_body_plain_entries_and_names) {
+    mz_zip_archive z{};
+    CHECK(mz_zip_writer_init_heap(&z, 0, 0));
+    const char* doc = "<w:document><w:body><w:p><w:t>Programare functionala in Haskell</w:t></w:p>"
+                      "</w:body></w:document>";
+    const char* hs = "main = putStrLn \"hi\"";
+    const char* bin = "\x01\x02 fork";
+    CHECK(mz_zip_writer_add_mem(&z, "word/document.xml", doc, std::strlen(doc), MZ_DEFAULT_COMPRESSION));
+    CHECK(mz_zip_writer_add_mem(&z, "src/Main.hs", hs, std::strlen(hs), MZ_DEFAULT_COMPRESSION));
+    CHECK(mz_zip_writer_add_mem(&z, "blob.bin", bin, std::strlen(bin), MZ_DEFAULT_COMPRESSION));
+    void* buf = nullptr;
+    size_t len = 0;
+    CHECK(mz_zip_writer_finalize_heap_archive(&z, &buf, &len));
+    mz_zip_writer_end(&z);
+
+    std::string out;
+    zip_text_append(buf, len, out, 100000);
+    mz_free(buf);
+    CHECK(out.find("programare functionala in haskell") != std::string::npos);
+    CHECK(out.find("putstrln") != std::string::npos);
+    CHECK(out.find("src/main.hs") != std::string::npos);
+    CHECK(out.find("blob.bin") != std::string::npos);
+    CHECK(out.find("fork") == std::string::npos);
+}
+
+TEST(extract_binary_strings_finds_ascii_and_utf16_runs) {
+    std::string b("\x00\x01Sisteme de operare\x00\x02", 22);
+    for (char c : std::string("fork() apel")) {
+        b.push_back(c);
+        b.push_back('\0');
+    }
+    b += std::string("\x03\x04" "ab\x05", 5);
+    std::string out;
+    binary_strings_append(b, out, 10000);
+    CHECK(out.find("sisteme de operare") != std::string::npos);
+    CHECK(out.find("fork() apel") != std::string::npos);
+    CHECK(out.find("ab") == std::string::npos);
+}
+
+TEST(extract_plain_text_file) {
+    tst::TempDir t("extract");
+    tst::write_file(t.path / "tema.hs", "Ăsta e un Functor\n");
+    ExtractOptions o;
+    auto r = extract_text(t.path / "tema.hs", ".hs", o);
+    CHECK(r.status == ExtractStatus::Ok);
+    CHECK_EQ(r.text, std::string("asta e un functor "));
+}
+
+TEST(extract_unsupported_type_is_empty) {
+    tst::TempDir t("extract");
+    tst::write_file(t.path / "poza.jpg", "\xFF\xD8\xFF");
+    ExtractOptions o;
+    auto r = extract_text(t.path / "poza.jpg", ".jpg", o);
+    CHECK(r.status == ExtractStatus::Unsupported);
+    CHECK(r.text.empty());
+}
+
+TEST(extract_pdf_via_pdftotext) {
+    tst::TempDir t("extract");
+    tst::write_file(t.path / "so.pdf",
+                    "%PDF-1.4\n"
+                    "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+                    "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+                    "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 100]/Contents 4 0 R"
+                    "/Resources<</Font<</F1 5 0 R>>>>>>endobj\n"
+                    "4 0 obj<</Length 48>>stream\n"
+                    "BT /F1 12 Tf 10 50 Td (Sisteme de operare) Tj ET\n"
+                    "endstream endobj\n"
+                    "5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n"
+                    "trailer<</Root 1 0 R>>\n%%EOF\n");
+    ExtractOptions o;
+    o.pdftotext = L"pdftotext.exe";  // on PATH on this machine
+    auto r = extract_text(t.path / "so.pdf", ".pdf", o);
+    CHECK(r.status == ExtractStatus::Ok);
+    CHECK(r.text.find("sisteme de operare") != std::string::npos);
+}

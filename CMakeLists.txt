@@ -23,6 +23,7 @@ set(FSOLVE_SOURCES
   src/config.cpp
   src/classifier.cpp
   src/process.cpp
+  src/extract.cpp
 )
 set(FSOLVE_TESTS
   tests/test_main.cpp
@@ -32,6 +33,7 @@ set(FSOLVE_TESTS
   tests/test_classifier.cpp
   tests/test_golden.cpp
   tests/test_process.cpp
+  tests/test_extract.cpp
 )
 
 add_library(fsolve_core STATIC ${FSOLVE_SOURCES})

@@ -1,0 +1,210 @@
+#include "extract.hpp"
+#include "fold.hpp"
+#include "process.hpp"
+#include "miniz.h"
+#include <windows.h>
+#include <algorithm>
+#include <initializer_list>
+
+namespace fs = std::filesystem;
+
+namespace fsolve {
+namespace {
+
+bool in_list(std::string_view s, std::initializer_list<std::string_view> list) {
+    return std::find(list.begin(), list.end(), s) != list.end();
+}
+
+bool is_plain_ext(std::string_view e) {
+    return in_list(e, {".txt", ".md", ".c", ".h", ".cpp", ".hpp", ".cc", ".hs", ".lhs", ".sql", ".cs",
+                       ".cshtml", ".razor", ".csproj", ".sln", ".r", ".rmd", ".sh", ".py", ".ipynb",
+                       ".java", ".json", ".xml", ".html", ".htm", ".css", ".js", ".ts", ".tex", ".in",
+                       ".out", ".pks", ".pkb", ".pls", ".plsql", ".csv", ".log"});
+}
+bool is_zip_ext(std::string_view e) {
+    return in_list(e, {".zip", ".docx", ".pptx", ".xlsx", ".odt", ".odp", ".ods"});
+}
+bool is_legacy_office(std::string_view e) { return in_list(e, {".doc", ".ppt", ".xls"}); }
+
+bool ends_with(std::string_view s, std::string_view suf) {
+    return s.size() >= suf.size() && s.substr(s.size() - suf.size()) == suf;
+}
+
+bool is_office_part(std::string_view n) {
+    return n == "word/document.xml" || n == "xl/sharedStrings.xml" || n == "content.xml" ||
+           (n.starts_with("ppt/slides/slide") && ends_with(n, ".xml"));
+}
+
+std::string ext_of_entry(std::string_view name) {
+    const size_t dot = name.rfind('.');
+    const size_t slash = name.find_last_of("/\\");
+    if (dot == std::string_view::npos || (slash != std::string_view::npos && dot < slash)) return {};
+    std::string e(name.substr(dot));
+    for (char& c : e) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return e;
+}
+
+// Tags whose start/end separates words (paragraphs, breaks, cells).
+bool is_break_tag(std::string_view tag) {
+    if (!tag.empty() && tag.front() == '/') tag.remove_prefix(1);
+    const size_t colon = tag.find(':');
+    std::string_view local = colon == std::string_view::npos ? tag : tag.substr(colon + 1);
+    local = local.substr(0, local.find_first_of(" /\t\r\n"));
+    return local == "p" || local == "br" || local == "tab" || local == "si" || local == "h" || local == "cr";
+}
+
+// Reads at most `limit` bytes; shares the file fully so we never block a writer.
+bool read_prefix(const fs::path& file, uint64_t limit, std::string& out) {
+    HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size{};
+    GetFileSizeEx(h, &size);
+    out.resize(static_cast<size_t>(std::min<uint64_t>(limit, static_cast<uint64_t>(size.QuadPart))));
+    size_t done = 0;
+    bool ok = true;
+    while (done < out.size()) {
+        DWORD got = 0;
+        const DWORD want = static_cast<DWORD>(std::min<size_t>(out.size() - done, 1u << 20));
+        if (!ReadFile(h, out.data() + done, want, &got, nullptr)) { ok = false; break; }
+        if (got == 0) break;
+        done += got;
+    }
+    out.resize(done);
+    CloseHandle(h);
+    return ok;
+}
+
+Extracted extract_pdf(const fs::path& file, const ExtractOptions& opt) {
+    const std::wstring cmd = L"\"" + opt.pdftotext.wstring() + L"\" -q -l " + std::to_wstring(opt.pdf_pages) +
+                             L" -enc UTF-8 \"" + file.wstring() + L"\" -";
+    const RunResult rr = run_capture(cmd, opt.max_text * 2, opt.pdf_timeout_ms);
+    Extracted r;
+    if (!rr.started || rr.timed_out) {
+        r.status = ExtractStatus::Failed;
+        return r;
+    }
+    // A non-zero exit (encrypted/corrupt PDF) still yields a usable verdict: by name.
+    r.text.reserve(opt.max_text);
+    fold_append(rr.out, r.text, opt.max_text);
+    r.status = ExtractStatus::Ok;
+    return r;
+}
+
+void append_utf8(std::string& s, char32_t cp) {
+    if (cp < 0x80) {
+        s.push_back(static_cast<char>(cp));
+    } else {
+        s.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+}  // namespace
+
+std::string lower_ext(const fs::path& p) {
+    std::string e = path_utf8(p.extension());
+    for (char& c : e) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return e;
+}
+
+void strip_xml_append(std::string_view xml, std::string& out, size_t max_out) {
+    size_t i = 0;
+    while (i < xml.size() && out.size() < max_out) {
+        const size_t lt = xml.find('<', i);
+        fold_append(xml.substr(i, lt == std::string_view::npos ? std::string_view::npos : lt - i), out, max_out);
+        if (lt == std::string_view::npos) break;
+        const size_t gt = xml.find('>', lt);
+        if (gt == std::string_view::npos) break;
+        if (is_break_tag(xml.substr(lt + 1, gt - lt - 1))) fold_append(" ", out, max_out);
+        i = gt + 1;
+    }
+}
+
+void zip_text_append(const void* data, size_t size, std::string& out, size_t max_out) {
+    constexpr mz_uint64 kMaxEntry = 1u << 20;
+    mz_zip_archive zip{};
+    if (!mz_zip_reader_init_mem(&zip, data, size, 0)) return;
+    const mz_uint n = mz_zip_reader_get_num_files(&zip);
+    for (mz_uint i = 0; i < n && out.size() < max_out; ++i) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(&zip, i, &st) || st.m_is_directory) continue;
+        const std::string_view name = st.m_filename;
+        fold_append(name, out, max_out);
+        fold_append(" ", out, max_out);
+        const bool xml = is_office_part(name);
+        const bool plain = is_plain_ext(ext_of_entry(name));
+        if ((!xml && !plain) || st.m_uncomp_size > kMaxEntry) continue;
+        size_t len = 0;
+        void* p = mz_zip_reader_extract_to_heap(&zip, i, &len, 0);
+        if (!p) continue;
+        const std::string_view body(static_cast<const char*>(p), len);
+        if (xml) strip_xml_append(body, out, max_out);
+        else fold_append(body, out, max_out);
+        fold_append(" ", out, max_out);
+        mz_free(p);
+    }
+    mz_zip_reader_end(&zip);
+}
+
+void binary_strings_append(std::string_view b, std::string& out, size_t max_out) {
+    constexpr size_t kMinRun = 5;  // shorter runs in binary data are mostly noise
+    auto printable = [](unsigned char c) { return c >= 0x20 && c < 0x7F; };
+    // 8-bit text runs.
+    for (size_t i = 0; i < b.size() && out.size() < max_out;) {
+        size_t j = i;
+        while (j < b.size() && printable(static_cast<unsigned char>(b[j]))) ++j;
+        if (j - i >= kMinRun) {
+            fold_append(b.substr(i, j - i), out, max_out);
+            fold_append(" ", out, max_out);
+        }
+        i = j + 1;
+    }
+    // UTF-16LE runs (legacy Office stores text this way), both alignments.
+    for (size_t start = 0; start < 2; ++start) {
+        std::string run;
+        size_t chars = 0;
+        auto flush = [&] {
+            if (chars >= kMinRun) {
+                fold_append(run, out, max_out);
+                fold_append(" ", out, max_out);
+            }
+            run.clear();
+            chars = 0;
+        };
+        for (size_t k = start; k + 1 < b.size() && out.size() < max_out; k += 2) {
+            const char32_t cp = static_cast<unsigned char>(b[k]) | (static_cast<char32_t>(static_cast<unsigned char>(b[k + 1])) << 8);
+            if ((cp >= 0x20 && cp < 0x7F) || (cp >= 0xC0 && cp <= 0x24F)) {
+                append_utf8(run, cp);
+                ++chars;
+            } else {
+                flush();
+            }
+        }
+        flush();
+    }
+}
+
+Extracted extract_text(const fs::path& file, std::string_view ext, const ExtractOptions& opt) {
+    Extracted r;
+    if (ext == ".pdf") return extract_pdf(file, opt);
+    const bool plain = is_plain_ext(ext), zip = is_zip_ext(ext), legacy = is_legacy_office(ext);
+    if (!plain && !zip && !legacy) return r;  // Unsupported
+
+    std::error_code ec;
+    const uint64_t size = fs::file_size(file, ec);
+    if (ec) { r.status = ExtractStatus::Failed; return r; }
+    if (zip && size > opt.max_zip_bytes) return r;  // too big to open cheaply: name only
+
+    const uint64_t limit = plain ? opt.max_text * 2 : zip ? size : opt.max_scan_bytes;
+    std::string bytes;
+    if (!read_prefix(file, limit, bytes)) { r.status = ExtractStatus::Failed; return r; }
+    r.text.reserve(opt.max_text);
+    if (plain) fold_append(bytes, r.text, opt.max_text);
+    else if (zip) zip_text_append(bytes.data(), bytes.size(), r.text, opt.max_text);
+    else binary_strings_append(bytes, r.text, opt.max_text);
+    r.status = ExtractStatus::Ok;
+    return r;
+}
+
+}  // namespace fsolve
