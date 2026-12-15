@@ -77,22 +77,43 @@ TEST(extract_unsupported_type_is_empty) {
     CHECK(r.text.empty());
 }
 
+static const char* const kMiniPdf =
+    "%PDF-1.4\n"
+    "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+    "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+    "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 100]/Contents 4 0 R"
+    "/Resources<</Font<</F1 5 0 R>>>>>>endobj\n"
+    "4 0 obj<</Length 48>>stream\n"
+    "BT /F1 12 Tf 10 50 Td (Sisteme de operare) Tj ET\n"
+    "endstream endobj\n"
+    "5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n"
+    "trailer<</Root 1 0 R>>\n%%EOF\n";
+
 TEST(extract_pdf_via_pdftotext) {
     tst::TempDir t("extract");
-    tst::write_file(t.path / "so.pdf",
-                    "%PDF-1.4\n"
-                    "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
-                    "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
-                    "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 100]/Contents 4 0 R"
-                    "/Resources<</Font<</F1 5 0 R>>>>>>endobj\n"
-                    "4 0 obj<</Length 48>>stream\n"
-                    "BT /F1 12 Tf 10 50 Td (Sisteme de operare) Tj ET\n"
-                    "endstream endobj\n"
-                    "5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n"
-                    "trailer<</Root 1 0 R>>\n%%EOF\n");
+    tst::write_file(t.path / "so.pdf", kMiniPdf);
     ExtractOptions o;
     o.pdftotext = L"pdftotext.exe";  // on PATH on this machine
     auto r = extract_text(t.path / "so.pdf", ".pdf", o);
     CHECK(r.status == ExtractStatus::Ok);
     CHECK(r.text.find("sisteme de operare") != std::string::npos);
+}
+
+TEST(extract_pdf_with_non_ansi_file_name) {
+    tst::TempDir t("extract");
+    const fs::path p = t.path / L"so_\u0103\u021b\u0219.pdf";
+    tst::write_file(p, kMiniPdf);
+    ExtractOptions o;
+    o.pdftotext = L"pdftotext.exe";
+    auto r = extract_text(p, ".pdf", o);
+    CHECK(r.status == ExtractStatus::Ok);
+    CHECK(r.text.find("sisteme de operare") != std::string::npos);
+}
+
+TEST(extract_pdf_unopenable_is_failed_not_cached) {
+    tst::TempDir t("extract");
+    ExtractOptions o;
+    o.pdftotext = L"pdftotext.exe";
+    auto r = extract_text(t.path / "missing.pdf", ".pdf", o);
+    CHECK(r.status == ExtractStatus::Failed);
 }

@@ -75,16 +75,66 @@ bool read_prefix(const fs::path& file, uint64_t limit, std::string& out) {
     return ok;
 }
 
+// True if the path survives a round trip through the ANSI code page
+// (pdftotext parses its argv in that code page).
+bool is_ansi_clean(const std::wstring& w) {
+    if (w.empty()) return true;
+    BOOL used = FALSE;
+    const int n = WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, w.c_str(), static_cast<int>(w.size()), nullptr, 0,
+                                      nullptr, &used);
+    return n > 0 && !used;
+}
+
+// A path pdftotext can open: the file itself, its 8.3 name, or a temporary
+// ASCII-named hard link/copy (removed on destruction).
+class AnsiSafePath {
+public:
+    explicit AnsiSafePath(const fs::path& file) {
+        path_ = file.wstring();
+        if (is_ansi_clean(path_)) return;
+        std::wstring shortp(32768, L'\0');
+        const DWORD n = GetShortPathNameW(path_.c_str(), shortp.data(), static_cast<DWORD>(shortp.size()));
+        if (n > 0 && n < shortp.size()) {
+            shortp.resize(n);
+            if (is_ansi_clean(shortp)) {
+                path_ = shortp;
+                return;
+            }
+        }
+        static unsigned counter = 0;
+        std::wstring tmp(MAX_PATH + 1, L'\0');
+        const DWORD t = GetTempPathW(static_cast<DWORD>(tmp.size()), tmp.data());
+        if (t == 0 || t >= tmp.size()) return;
+        tmp.resize(t);
+        tmp += L"fsolve_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(++counter) + L".pdf";
+        if (CreateHardLinkW(tmp.c_str(), file.c_str(), nullptr) || CopyFileW(file.c_str(), tmp.c_str(), FALSE)) {
+            temp_ = tmp;
+            path_ = tmp;
+        }
+    }
+    ~AnsiSafePath() {
+        if (!temp_.empty()) DeleteFileW(temp_.c_str());
+    }
+    AnsiSafePath(const AnsiSafePath&) = delete;
+    AnsiSafePath& operator=(const AnsiSafePath&) = delete;
+    const std::wstring& path() const { return path_; }
+
+private:
+    std::wstring path_, temp_;
+};
+
 Extracted extract_pdf(const fs::path& file, const ExtractOptions& opt) {
+    const AnsiSafePath safe(file);
     const std::wstring cmd = L"\"" + opt.pdftotext.wstring() + L"\" -q -l " + std::to_wstring(opt.pdf_pages) +
-                             L" -enc UTF-8 \"" + file.wstring() + L"\" -";
+                             L" -enc UTF-8 \"" + safe.path() + L"\" -";
     const RunResult rr = run_capture(cmd, opt.max_text * 2, opt.pdf_timeout_ms);
     Extracted r;
-    if (!rr.started || rr.timed_out) {
+    // Exit code 1 = the file could not be opened: transient, don't cache a verdict.
+    if (!rr.started || rr.timed_out || rr.exit_code == 1) {
         r.status = ExtractStatus::Failed;
         return r;
     }
-    // A non-zero exit (encrypted/corrupt PDF) still yields a usable verdict: by name.
+    // Other non-zero exits (encrypted/corrupt PDF) still yield a usable verdict: by name.
     r.text.reserve(opt.max_text);
     fold_append(rr.out, r.text, opt.max_text);
     r.status = ExtractStatus::Ok;
