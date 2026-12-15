@@ -4,11 +4,24 @@
 
 using namespace fsolve;
 
-static std::string verdict(std::string_view name, std::string_view ext, std::string_view text) {
+static const Config& golden_cfg() {
     static const Config cfg = load_config(FSOLVE_SOURCE_DIR "/config/subjects.cfg");
-    static const Classifier clf(cfg);
+    return cfg;
+}
+
+// Winning section code (decoys included), or "-" if nothing passes the thresholds.
+static std::string winner(std::string_view name, std::string_view ext, std::string_view text) {
+    static const Classifier clf(golden_cfg());
     const Decision d = clf.classify(fold(name), ext, fold(text));
-    return d.subject < 0 ? "-" : cfg.subjects[d.subject].code;
+    return d.subject < 0 ? "-" : golden_cfg().subjects[d.subject].code;
+}
+
+// Destination subject code, or "-" if the file stays in Downloads (no winner or a decoy won).
+static std::string verdict(std::string_view name, std::string_view ext, std::string_view text) {
+    const std::string w = winner(name, ext, text);
+    for (const Subject& s : golden_cfg().subjects)
+        if (s.code == w && s.keep) return "-";
+    return w;
 }
 
 TEST(golden_daw_course_pdf) {
@@ -123,4 +136,59 @@ TEST(golden_sabd_sql_lab_file) {
                      "DECLARE v emp%ROWTYPE; BEGIN SELECT * INTO v FROM emp WHERE ROWNUM=1; "
                      "DBMS_OUTPUT.PUT_LINE(v.ename); END;"),
              std::string("SABD"));
+}
+
+TEST(golden_asc_lab_stays) {
+    // Year-1 ASC lab: mentions "sisteme de operare" but the ASC decoy must win.
+    const char* text =
+        "Arhitectura Sistemelor de Calcul\nLaborator - Partea 0x00\nBogdan Macovei\n"
+        "Ruxandra Bălucea\nCristian Rusu\nOctombrie 2023\n3 Limbajul Assembly x86\n"
+        "3.1 Registrii arhitecturii x86\n3.1.2 EFLAGS\n"
+        "• veti intelege modul in care sistemul de operare interactioneaza cu un program;\n"
+        "(veti putea programa sisteme de operare in timp real si sisteme de operare pentru "
+        "microcontrollere);";
+    CHECK_EQ(verdict("ilovepdf_merged", ".pdf", text), std::string("-"));
+    CHECK_EQ(winner("ilovepdf_merged", ".pdf", text), std::string("ASC"));
+}
+
+TEST(golden_sd_cheatsheet_stays) {
+    // Year-1 Structuri de Date: graph vocabulary must not drag it into AF.
+    const char* text =
+        "Structuri de Date — Cheatsheet de Examen\nBST (medie) AVL Treap Hash Trie\n"
+        "Cozi de priorități (heap-uri): Binar, Binomial, Fibonacci. Dijkstra: binar O(m log n).\n"
+        "Nr. muchii = n − 1. Suma numărului de fii peste toate nodurile = n − 1.\n"
+        "Într-un arbore binar: #frunze = #(noduri cu 2 fii)+1; vârful are adâncime 0.\n"
+        "Structuri de Date — Cheatsheet";
+    CHECK_EQ(verdict("cheatsheet_sd", ".pdf", text), std::string("-"));
+    CHECK_EQ(winner("cheatsheet_sd", ".pdf", text), std::string("SD"));
+}
+
+TEST(golden_so_syscalls_lab_moves) {
+    // so-lab-2 style: pdftotext renders ț as "t, ", so the title phrase is useless; the
+    // Unix C API vocabulary carries it.
+    CHECK_EQ(verdict("so-lab-2", ".pdf",
+                     "Laboratorul 2\nFunct, ii sistem\nReamintim faptul că funct, iile de sistem (syscalls) "
+                     "sunt definite în sect, iunea 2 a manualului.\nssize_t read ( int d , void * buf , "
+                     "size_t nbytes );\nO_RDONLY O_WRONLY O_RDWR\nif ( stat (\" foo \" , & sb )) {\n"
+                     "perror (\" foo \");\nreturn errno ;\n}\nperror(3)\nmanual errno(2)."),
+             std::string("SO"));
+}
+
+TEST(golden_python_docs_archive_stays) {
+    // Zip entry names of the Python docs: "cursor"/"exception"/"thread" are not PL/SQL or SO.
+    CHECK_EQ(verdict("python-3.14-docs-html", ".zip",
+                     "python 3.14 docs html/library/curses.html python 3.14 docs html/library/sqlite3.html "
+                     "cursor cursor objects cursor.execute exception exceptions.html exception "
+                     "threading.html thread thread processes multiprocessing.html process"),
+             std::string("-"));
+}
+
+TEST(golden_itbi_shell_lab_stays) {
+    // Year-1 ITBI shell lab (same LaTeX style as the SO labs, /home/student/itbi): no SO evidence.
+    CHECK_EQ(verdict("lab4", ".pdf",
+                     "Laboratorul 4\nShell\n1 Variabile\nVariabilele shell nu au tip (ex. întreg, caracter, "
+                     "string, vector).\n$ a=2009\n$ a = 2009\nksh : a : not found\n$ echo $a\n"
+                     "Comanda read poate fi folosita ca o metoda rapida de tokenizare.\n$ expr $b + 1\n"
+                     "procesul parinte primeste codul de terminare"),
+             std::string("-"));
 }
