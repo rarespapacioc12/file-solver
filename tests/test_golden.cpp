@@ -424,3 +424,23 @@ TEST(golden_bare_code_stays) {
                      "        System.out.println(v.size());\n    }\n}\n"),
              std::string("-"));
 }
+
+TEST(golden_core_titles_not_blocked_by_elective_decoys) {
+    // Elective titles that contain (or resemble) a core title must not catch the core course.
+    CHECK_EQ(verdict("curs3_ia", ".pdf",
+                     "Inteligență artificială — Curs 3. Căutare informată: algoritmul A*, euristică admisibilă, "
+                     "spațiul stărilor, starea scop. Minimax și retezarea alpha-beta."),
+             std::string("IA"));
+    CHECK_EQ(verdict("Curs 4", ".pdf",
+                     "Algoritmi avansați — Curs 4. Algoritmi de aproximare pentru grafuri: vertex cover, factorul "
+                     "de aproximare. Geometrie computațională: acoperirea convexă."),
+             std::string("AA"));
+    CHECK_EQ(verdict("Curs 2", ".pdf",
+                     "Inginerie software — Curs 2. Specificarea cerințelor, cerințe nefuncționale, diagrama "
+                     "cazurilor de utilizare."),
+             std::string("IS"));
+    CHECK_EQ(verdict("so-lab-4", ".pdf",
+                     "Laboratorul 4. Procese. În mediile UNIX, funcția de sistem fork(2) creează un proces copil; "
+                     "procesul copil primește alt pid. waitpid(2), execve(2)."),
+             std::string("SO"));
+}
