@@ -1,0 +1,38 @@
+cmake_minimum_required(VERSION 3.20)
+project(FileSolver LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+# Speed and size: tuned for this CPU, whole-program optimization,
+# dead code stripped, fully static so there are no DLLs to load.
+set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+add_compile_options(-O2 -march=native -ffunction-sections -fdata-sections)
+add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+add_link_options(-static -s -Wl,--gc-sections)
+
+add_library(miniz STATIC third_party/miniz/miniz.c)
+target_include_directories(miniz PUBLIC third_party/miniz)
+
+set(FSOLVE_SOURCES
+  src/fold.cpp
+)
+set(FSOLVE_TESTS
+  tests/test_main.cpp
+  tests/test_fold.cpp
+)
+
+add_library(fsolve_core STATIC ${FSOLVE_SOURCES})
+target_include_directories(fsolve_core PUBLIC src)
+target_compile_options(fsolve_core PRIVATE -Wall -Wextra)
+target_link_libraries(fsolve_core PUBLIC miniz shell32 ole32 advapi32 uuid)
+
+enable_testing()
+add_executable(filesolver_tests ${FSOLVE_TESTS})
+target_include_directories(filesolver_tests PRIVATE tests)
+target_compile_definitions(filesolver_tests PRIVATE FSOLVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_link_libraries(filesolver_tests PRIVATE fsolve_core)
+add_test(NAME unit COMMAND filesolver_tests)
