@@ -1,5 +1,6 @@
 #include "classifier.hpp"
 #include "config.hpp"
+#include "evaluate.hpp"
 #include "extract.hpp"
 #include "fold.hpp"
 #include "log.hpp"
@@ -101,7 +102,7 @@ bool set_autostart(bool on) {
 struct Args {
     bool once = false, dry_run = false, rescan = false, install = false, uninstall = false, autostart = false;
     bool bad = false;
-    fs::path config, explain;
+    fs::path config, explain, evaluate;
 };
 
 Args parse_args() {
@@ -118,6 +119,7 @@ Args parse_args() {
         else if (s == L"--autostart") a.autostart = true;
         else if (s == L"--config" && i + 1 < argc) a.config = argv[++i];
         else if (s == L"--explain" && i + 1 < argc) a.explain = argv[++i];
+        else if (s == L"--evaluate" && i + 1 < argc) a.evaluate = argv[++i];
         else a.bad = true;
     }
     LocalFree(argv);
@@ -168,6 +170,54 @@ int explain_file(const Config& cfg, const fs::path& file) {
     return 0;
 }
 
+std::string score_list(const Config& cfg, const std::vector<int>& scores) {
+    std::string s;
+    for (size_t i = 0; i < scores.size(); ++i) {
+        if (scores[i] == 0) continue;
+        if (!s.empty()) s += ' ';
+        s += cfg.subjects[i].code + "=" + std::to_string(scores[i]);
+    }
+    return "[" + s + "]";
+}
+
+// Classify every file of the hand-sorted subject folders under `dir` (read-only:
+// no move, no cache) and report how often the classifier agrees with the user.
+int evaluate_dir(const Config& cfg, const fs::path& dir) {
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) {
+        std::fprintf(stderr, "not a folder: %s\n", path_utf8(dir).c_str());
+        return 1;
+    }
+    ExtractOptions xopt;
+    xopt.pdftotext = cfg.pdftotext;
+    const Classifier clf(cfg);
+    const EvalLimits lim;
+    std::vector<SubjectEval> results(cfg.subjects.size());
+    for (int s = 0; s < static_cast<int>(cfg.subjects.size()); ++s) {
+        const Subject& sub = cfg.subjects[s];
+        if (sub.keep) continue;
+        const fs::path folder = dir / sub.dest;
+        for (const fs::path& file : eval_candidates(folder, lim)) {
+            const std::string ext = lower_ext(file);
+            const Extracted ex = extract_text(file, ext, xopt);
+            const Decision d = clf.classify(fold(path_utf8(file.stem())), ext, ex.text);
+            tally(cfg, s, d, path_utf8(file.lexically_relative(folder)), results[s]);
+        }
+        const SubjectEval& r = results[s];
+        std::printf("%-6s files %4d  correct %4d  wrong %3d  undecided %4d\n", sub.code.c_str(), r.files, r.correct,
+                    r.wrong, r.undecided);
+        for (const EvalWrong& w : r.wrongs)
+            std::printf("    WRONG %s -> %s  %s\n", w.file.c_str(), cfg.subjects[w.predicted].code.c_str(),
+                        score_list(cfg, w.scores).c_str());
+        std::fflush(stdout);
+    }
+    const EvalTotals t = totals(results);
+    std::printf("\noverall: files %d, correct %d, wrong %d, undecided %d; precision %.1f%% (correct/moved), "
+                "recall %.1f%% (correct/files)\n",
+                t.files, t.correct, t.wrong, t.undecided, 100.0 * t.precision(), 100.0 * t.recall());
+    return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -179,13 +229,16 @@ int main() {
         std::fprintf(stderr,
                      "usage: filesolver [--once] [--dry-run] [--rescan] [--config FILE] [--install | --uninstall]\n"
                      "       filesolver [--config FILE] --explain FILE\n"
+                     "       filesolver [--config FILE] --evaluate DIR\n"
                      "  (no flags)   watch Downloads and sort new files (use filesolverw.exe for no window)\n"
                      "  --once       sort what is in Downloads now, then exit\n"
                      "  --dry-run    like --once, but only print what would be moved\n"
                      "  --rescan     forget files already judged as not uni material\n"
                      "  --install    start filesolverw.exe (next to this exe) at login\n"
                      "  --uninstall  remove the login entry\n"
-                     "  --explain    classify one file (no move) and show the keyword hits behind the scores\n");
+                     "  --explain    classify one file (no move) and show the keyword hits behind the scores\n"
+                     "  --evaluate   classify the files of already-sorted subject folders under DIR (no move)\n"
+                     "               and report per-subject accuracy\n");
         return 64;
     }
     if (args.install || args.uninstall) {
@@ -194,11 +247,11 @@ int main() {
         return ok ? 0 : 1;
     }
 
-    if (!args.explain.empty()) {
+    if (!args.explain.empty() || !args.evaluate.empty()) {
         const fs::path cfg_path = args.config.empty() ? exe_dir() / L"subjects.cfg" : args.config;
         try {
             const Config cfg = load_config(cfg_path);
-            return explain_file(cfg, args.explain);
+            return args.explain.empty() ? evaluate_dir(cfg, args.evaluate) : explain_file(cfg, args.explain);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "config error (%s): %s\n", path_utf8(cfg_path).c_str(), e.what());
             return 2;

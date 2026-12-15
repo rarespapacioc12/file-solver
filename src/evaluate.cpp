@@ -1,0 +1,104 @@
+#include "evaluate.hpp"
+#include "extract.hpp"
+#include <algorithm>
+#include <array>
+#include <cwctype>
+#include <string_view>
+
+namespace fs = std::filesystem;
+
+namespace fsolve {
+namespace {
+
+bool in(std::wstring_view s, std::initializer_list<std::wstring_view> set) {
+    return std::find(set.begin(), set.end(), s) != set.end();
+}
+
+std::wstring lower(std::wstring s) {
+    for (wchar_t& c : s) c = static_cast<wchar_t>(std::towlower(c));
+    return s;
+}
+
+// Build outputs, test data, media and other files with no text worth classifying.
+bool skipped_ext(std::wstring_view e) {
+    return in(e, {L".exe", L".dll", L".o", L".obj", L".in", L".out", L".a", L".lib", L".so", L".pdb", L".ilk",
+                  L".exp", L".class", L".jar", L".pyc", L".bin", L".dat", L".db", L".sqlite", L".idx", L".pack",
+                  L".png", L".jpg", L".jpeg", L".gif", L".bmp", L".ico", L".svg", L".webp", L".mp3", L".mp4",
+                  L".wav", L".avi", L".mkv", L".ttf", L".otf", L".woff", L".woff2", L".eot", L".map", L".gz",
+                  L".lock", L".cache", L".suo", L".user", L".log"});
+}
+
+// Version control, IDE state, build trees and vendored dependencies or tools.
+bool skipped_dir(const std::wstring& name) {
+    if (name.empty() || name[0] == L'.') return true;
+    const std::wstring n = lower(name);
+    return n.starts_with(L"cmake-build") ||
+           in(n, {L"node_modules", L"build", L"bin", L"obj", L"_deps", L"lib", L"libs", L"packages", L"vendor",
+                  L"third_party", L"__pycache__", L"venv", L"env", L"dist", L"target", L"x64", L"debug",
+                  L"release", L"jdk", L"jre", L"sqldeveloper"});
+}
+
+int priority(std::wstring_view e) {
+    if (in(e, {L".pdf", L".doc", L".docx", L".ppt", L".pptx", L".odt", L".odp", L".rtf", L".md", L".tex",
+               L".ipynb", L".zip", L".rar", L".7z"}))
+        return 0;
+    if (in(e, {L".c", L".cpp", L".cc", L".h", L".hpp", L".py", L".hs", L".sql", L".cs", L".cshtml", L".java",
+               L".pl", L".r", L".rmd", L".js", L".ts", L".html", L".css", L".php", L".sh", L".asm", L".s",
+               L".ml", L".v", L".lean", L".kt"}))
+        return 1;
+    return 2;
+}
+
+}  // namespace
+
+void tally(const Config& cfg, int truth, const Decision& d, const std::string& file, SubjectEval& out) {
+    ++out.files;
+    if (d.subject < 0 || cfg.subjects[d.subject].keep) ++out.undecided;
+    else if (d.subject == truth) ++out.correct;
+    else {
+        ++out.wrong;
+        out.wrongs.push_back({file, d.subject, d.scores});
+    }
+}
+
+EvalTotals totals(const std::vector<SubjectEval>& subjects) {
+    EvalTotals t;
+    for (const SubjectEval& s : subjects) {
+        t.files += s.files;
+        t.correct += s.correct;
+        t.wrong += s.wrong;
+        t.undecided += s.undecided;
+    }
+    return t;
+}
+
+std::vector<fs::path> eval_candidates(const fs::path& dir, const EvalLimits& lim) {
+    struct Cand { int prio; fs::path path; };
+    std::vector<Cand> cands;
+    std::error_code ec;
+    fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        const fs::directory_entry& de = *it;
+        if (de.is_directory(e2)) {
+            if (skipped_dir(de.path().filename().wstring())) it.disable_recursion_pending();
+            continue;
+        }
+        if (!de.is_regular_file(e2)) continue;
+        const std::wstring ext = lower(de.path().extension().wstring());
+        if (skipped_ext(ext)) continue;
+        const uintmax_t size = de.file_size(e2);
+        if (e2 || size == 0 || size > lim.max_bytes) continue;
+        cands.push_back({priority(ext), de.path()});
+    }
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
+        return a.prio != b.prio ? a.prio < b.prio : a.path < b.path;
+    });
+    if (cands.size() > lim.max_files) cands.resize(lim.max_files);
+    std::vector<fs::path> out;
+    out.reserve(cands.size());
+    for (Cand& c : cands) out.push_back(std::move(c.path));
+    return out;
+}
+
+}  // namespace fsolve
