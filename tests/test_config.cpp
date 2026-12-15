@@ -68,3 +68,29 @@ TEST(shipped_config_loads) {
     CHECK_EQ(cfg.subjects.size(), size_t(6));
     CHECK(!cfg.root.empty());
 }
+
+static bool throws_line(const char* text, const char* needle) {
+    try { parse_config(text); } catch (const std::runtime_error& e) {
+        return std::string(e.what()).find(needle) != std::string::npos;
+    }
+    return false;
+}
+
+TEST(config_splits_on_tabs) {
+    auto cfg = parse_config("root = x\n[PF]\ndest = a\next = .r\t.rmd\n6\tHaskell\nname\t6\tpf\n");
+    CHECK(cfg.subjects[0].exts == (std::vector<std::string>{".r", ".rmd"}));
+    CHECK_EQ(cfg.subjects[0].keywords.size(), size_t(2));
+    CHECK_EQ(cfg.subjects[0].keywords[0].pattern, std::string("haskell"));
+    CHECK(cfg.subjects[0].keywords[1].name_only);
+}
+
+TEST(config_rejects_empty_and_duplicate_sections) {
+    CHECK(throws_line("root = x\n[ ]\ndest = a\n", "line 2:"));
+    CHECK(throws_line("root = x\n[A]\ndest = a\n[A]\ndest = b\n", "line 4:"));
+}
+
+TEST(config_rejects_trailing_junk_in_min_margin) {
+    CHECK(throws_line("root = x\nmin_margin = 1.5abc\n", "line 2:"));
+    auto cfg = parse_config("root = x\nmin_margin = 1.5\n");
+    CHECK(cfg.min_margin == 1.5);
+}

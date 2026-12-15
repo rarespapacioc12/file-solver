@@ -20,6 +20,19 @@ bool parse_int(std::string_view s, int& out) {
     return ec == std::errc{} && p == s.data() + s.size();
 }
 
+bool parse_double(std::string_view s, double& out) {
+    auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
+    return ec == std::errc{} && p == s.data() + s.size();
+}
+
+bool is_space(char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; }
+
+size_t find_space(std::string_view s) {
+    for (size_t i = 0; i < s.size(); ++i)
+        if (is_space(s[i])) return i;
+    return std::string_view::npos;
+}
+
 }  // namespace
 
 std::string read_text_file(const std::filesystem::path& file) {
@@ -49,18 +62,21 @@ Config parse_config(std::string_view text) {
             cfg.subjects.emplace_back();
             cur = &cfg.subjects.back();
             cur->code = std::string(trim(line.substr(1, line.size() - 2)));
+            if (cur->code.empty()) fail("empty section code");
+            for (size_t k = 0; k + 1 < cfg.subjects.size(); ++k)
+                if (cfg.subjects[k].code == cur->code) fail("duplicate section [" + cur->code + "]");
             continue;
         }
 
-        if (std::isdigit(static_cast<unsigned char>(line.front())) || line.starts_with("name ")) {
+        if (std::isdigit(static_cast<unsigned char>(line.front())) || (line.starts_with("name") && line.size() > 4 && is_space(line[4]))) {
             if (!cur) fail("keyword outside a [SUBJECT] section");
             Keyword kw;
             std::string_view rest = line;
-            if (rest.starts_with("name ")) {
+            if (rest.starts_with("name") && rest.size() > 4 && is_space(rest[4])) {
                 kw.name_only = true;
-                rest = trim(rest.substr(5));
+                rest = trim(rest.substr(4));
             }
-            const size_t sp = rest.find(' ');
+            const size_t sp = find_space(rest);
             if (sp == std::string_view::npos) fail("expected '<weight> <pattern>'");
             if (!parse_int(rest.substr(0, sp), kw.weight) || kw.weight <= 0) fail("bad weight");
             std::string pat = fold(trim(rest.substr(sp + 1)));
@@ -85,7 +101,7 @@ Config parse_config(std::string_view text) {
             } else if (key == "ext") {
                 std::string_view rest = val;
                 while (!rest.empty()) {
-                    const size_t sp = rest.find(' ');
+                    const size_t sp = find_space(rest);
                     std::string e(trim(rest.substr(0, sp)));
                     rest = sp == std::string_view::npos ? std::string_view{} : trim(rest.substr(sp + 1));
                     if (e.empty()) continue;
@@ -103,7 +119,7 @@ Config parse_config(std::string_view text) {
             else if (key == "min_score") { if (!parse_int(val, cfg.min_score)) fail("bad min_score"); }
             else if (key == "ext_weight") { if (!parse_int(val, cfg.ext_weight)) fail("bad ext_weight"); }
             else if (key == "min_margin") {
-                try { cfg.min_margin = std::stod(std::string(val)); } catch (...) { fail("bad min_margin"); }
+                if (!parse_double(val, cfg.min_margin)) fail("bad min_margin");
             } else {
                 fail("unknown key '" + std::string(key) + "'");
             }
