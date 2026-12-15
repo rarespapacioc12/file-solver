@@ -21,12 +21,14 @@ set(FSOLVE_SOURCES
   src/fold.cpp
   src/matcher.cpp
   src/config.cpp
+  src/classifier.cpp
 )
 set(FSOLVE_TESTS
   tests/test_main.cpp
   tests/test_fold.cpp
   tests/test_matcher.cpp
   tests/test_config.cpp
+  tests/test_classifier.cpp
 )
 
 add_library(fsolve_core STATIC ${FSOLVE_SOURCES})

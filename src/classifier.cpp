@@ -1,0 +1,77 @@
+#include "classifier.hpp"
+#include <algorithm>
+#include <cstdint>
+
+namespace fsolve {
+namespace {
+constexpr uint8_t kMaxHitsPerKeyword = 3;
+constexpr int kNameMultiplier = 2;
+}  // namespace
+
+Classifier::Classifier(const Config& cfg) : cfg_(cfg) {
+    for (int s = 0; s < static_cast<int>(cfg.subjects.size()); ++s) {
+        for (const Keyword& k : cfg.subjects[s].keywords) {
+            if (k.name_only) {
+                name_.add(k.pattern, k.prefix);
+                name_hits_.push_back({s, k.weight});
+            } else {
+                text_.add(k.pattern, k.prefix);
+                text_hits_.push_back({s, k.weight});
+            }
+        }
+    }
+    text_.build();
+    name_.build();
+}
+
+Decision Classifier::classify(std::string_view name, std::string_view ext, std::string_view text) const {
+    Decision d;
+    d.scores.assign(cfg_.subjects.size(), 0);
+
+    std::vector<uint8_t> hits(text_hits_.size(), 0);
+    text_.scan(text, [&](int id) {
+        if (hits[id] < kMaxHitsPerKeyword) {
+            ++hits[id];
+            d.scores[text_hits_[id].subject] += text_hits_[id].weight;
+        }
+    });
+
+    std::fill(hits.begin(), hits.end(), 0);
+    text_.scan(name, [&](int id) {
+        if (!hits[id]) {
+            hits[id] = 1;
+            d.scores[text_hits_[id].subject] += kNameMultiplier * text_hits_[id].weight;
+        }
+    });
+
+    std::vector<uint8_t> name_seen(name_hits_.size(), 0);
+    name_.scan(name, [&](int id) {
+        if (!name_seen[id]) {
+            name_seen[id] = 1;
+            d.scores[name_hits_[id].subject] += name_hits_[id].weight;
+        }
+    });
+
+    if (!ext.empty())
+        for (size_t s = 0; s < cfg_.subjects.size(); ++s)
+            for (const auto& e : cfg_.subjects[s].exts)
+                if (e == ext) d.scores[s] += cfg_.ext_weight;
+
+    int best_i = -1;
+    for (int s = 0; s < static_cast<int>(d.scores.size()); ++s) {
+        const int v = d.scores[s];
+        if (v > d.best) {
+            d.second = d.best;
+            d.best = v;
+            best_i = s;
+        } else if (v > d.second) {
+            d.second = v;
+        }
+    }
+    if (best_i >= 0 && d.best >= cfg_.min_score && d.best > d.second &&
+        d.best >= cfg_.min_margin * d.second)
+        d.subject = best_i;
+    return d;
+}
+
+}  // namespace fsolve
