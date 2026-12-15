@@ -29,6 +29,7 @@ set(FSOLVE_TESTS
   tests/test_matcher.cpp
   tests/test_config.cpp
   tests/test_classifier.cpp
+  tests/test_golden.cpp
 )
 
 add_library(fsolve_core STATIC ${FSOLVE_SOURCES})
