@@ -3306,3 +3306,28 @@ git commit -m "chore: verified install and live sorting"
 - **Tuning:** edit `%LOCALAPPDATA%\FileSolver\subjects.cfg` and restart `filesolverw.exe`. The seen-cache resets automatically when the config changes.
 - **Pause:** `Stop-Process -Name filesolverw`. Remove autostart with `filesolver.exe --uninstall`.
 - **New semester:** change the `dest =` lines (for example `AN 2\Semestrul 2\...`) and add the new subjects as `[CODE]` sections.
+
+---
+
+## Addendum (2026-12-15): all-years sorting
+
+The sorter now covers every compulsory course of the FMI Informatică curriculum, not only year 2 semester 1. Each course is a `[CODE]` section in `config/subjects.cfg` whose `dest` is `AN <year>\Semestrul <n>\<CODE>` under `root` (folders that don't exist yet are created on the first move):
+
+| Year / semester | Codes |
+|---|---|
+| AN 1 \ Semestrul 1 | SAI, CDI, TW, PA, ASC, ITBI |
+| AN 1 \ Semestrul 2 | GAL, BD, SD, LFA, POO, LMC |
+| AN 2 \ Semestrul 1 | AF, PS, PF, DAW, SABD, SO |
+| AN 2 \ Semestrul 2 | IA, AA, FLP, MDS, AFIA, PAOJ |
+| AN 3 \ Semestrul 1 | CC, IS |
+| AN 3 \ Semestrul 2 | SSI |
+
+Not sorted (they stay in Downloads): electives and facultative courses, foreign language, sports, ethics, the "aducere la nivel" courses, licență and practică. The `dest = keep` decoys at the end of the config (PYDOCS, PC, EMB, OPT, MISC) keep the closest of these, and the Python documentation, out of the course folders.
+
+Keyword conventions: course title at 10 (both "Programare"/"Programarea" forms), distinctive Romanian course terms and specific technical terms at 3-6, teacher names only when the teacher teaches a single sorted course, words shared with a neighbouring course or with everyday documents at 1-2, and `name 6 <code>` for the folder code in a file name. Titles that are common phrases (e.g. "inteligență artificială") are kept low so that news or reports mentioning them stay put.
+
+**`--evaluate DIR`** measures the classifier against folders the user already sorted by hand: for every real subject it walks `DIR\<dest>` (skipping binaries and build outputs, VCS/IDE/build/vendored folders, files over 50 MB; documents first, then sources, at most 200 files per subject), classifies each file without moving or caching anything and prints files / correct / wrong / undecided per subject, every wrong prediction with its scores, and overall precision (correct / moved) and recall (correct / files). Use it after every config change:
+
+```powershell
+.\build\filesolver.exe --config config\subjects.cfg --evaluate "C:\Users\papac\OneDrive\Desktop\uni\facultate"
+```
