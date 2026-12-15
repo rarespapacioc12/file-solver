@@ -27,6 +27,7 @@ set(FSOLVE_SOURCES
   src/mover.cpp
   src/seen_cache.cpp
   src/log.cpp
+  src/sorter.cpp
 )
 set(FSOLVE_TESTS
   tests/test_main.cpp
@@ -39,6 +40,7 @@ set(FSOLVE_TESTS
   tests/test_extract.cpp
   tests/test_mover.cpp
   tests/test_seen_cache.cpp
+  tests/test_sorter.cpp
 )
 
 add_library(fsolve_core STATIC ${FSOLVE_SOURCES})
