@@ -53,3 +53,38 @@ TEST(classifier_requires_margin_over_runner_up) {
     CHECK_EQ(run("x", ".txt", "dijkstra haskell functor").subject, 1);           // 10 vs 5
     CHECK_EQ(run("x", ".txt", "dijkstra grafuri haskell functor").subject, -1);  // 10 vs 8
 }
+
+TEST(classifier_explain_lists_every_contribution) {
+    std::vector<HitInfo> hits;
+    static const Classifier clf(test_cfg());
+    const Decision d = clf.classify(fold("af haskell"), ".hs", fold("graf grafuri graf graf dijkstra"), &hits);
+    auto find = [&](HitSource src, std::string_view pat) -> const HitInfo* {
+        for (const auto& h : hits)
+            if (h.source == src && h.pattern == pat) return &h;
+        return nullptr;
+    };
+    const HitInfo* graf = find(HitSource::Text, "graf*");
+    CHECK(graf != nullptr);
+    if (graf) { CHECK_EQ(graf->subject, 0); CHECK_EQ(graf->hits, 3); CHECK_EQ(graf->points, 9); }
+    const HitInfo* dij = find(HitSource::Text, "dijkstra");
+    CHECK(dij != nullptr);
+    if (dij) { CHECK_EQ(dij->hits, 1); CHECK_EQ(dij->points, 5); }
+    const HitInfo* hsk = find(HitSource::Filename, "haskell");
+    CHECK(hsk != nullptr);
+    if (hsk) { CHECK_EQ(hsk->subject, 1); CHECK_EQ(hsk->points, 12); }
+    const HitInfo* af = find(HitSource::Name, "af");
+    CHECK(af != nullptr);
+    if (af) CHECK_EQ(af->points, 8);
+    const HitInfo* ext = find(HitSource::Ext, ".hs");
+    CHECK(ext != nullptr);
+    if (ext) { CHECK_EQ(ext->subject, 1); CHECK_EQ(ext->points, 10); }
+    CHECK_EQ(hits.size(), size_t(5));
+    // The breakdown adds up to the scores.
+    std::vector<int> sum(d.scores.size(), 0);
+    for (const auto& h : hits) sum[h.subject] += h.points;
+    CHECK(sum == d.scores);
+    // Without the out-param the decision is identical.
+    const Decision d2 = clf.classify(fold("af haskell"), ".hs", fold("graf grafuri graf graf dijkstra"));
+    CHECK(d2.scores == d.scores);
+    CHECK_EQ(d2.subject, d.subject);
+}

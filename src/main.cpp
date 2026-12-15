@@ -1,4 +1,6 @@
+#include "classifier.hpp"
 #include "config.hpp"
+#include "extract.hpp"
 #include "fold.hpp"
 #include "log.hpp"
 #include "seen_cache.hpp"
@@ -8,6 +10,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <cstdio>
+#include <algorithm>
 #include <iterator>
 
 #ifndef FSOLVE_CONSOLE
@@ -66,7 +69,7 @@ bool set_autostart(bool on) {
 struct Args {
     bool once = false, dry_run = false, rescan = false, install = false, uninstall = false, autostart = false;
     bool bad = false;
-    fs::path config;
+    fs::path config, explain;
 };
 
 Args parse_args() {
@@ -82,10 +85,54 @@ Args parse_args() {
         else if (s == L"--uninstall") a.uninstall = true;
         else if (s == L"--autostart") a.autostart = true;
         else if (s == L"--config" && i + 1 < argc) a.config = argv[++i];
+        else if (s == L"--explain" && i + 1 < argc) a.explain = argv[++i];
         else a.bad = true;
     }
     LocalFree(argv);
     return a;
+}
+
+const char* source_label(HitSource s) {
+    switch (s) {
+        case HitSource::Text: return "text";
+        case HitSource::Filename: return "fname";
+        case HitSource::Name: return "name";
+        case HitSource::Ext: return "ext";
+    }
+    return "?";
+}
+
+// Classify one file (no move, no cache) and print where every point came from.
+int explain_file(const Config& cfg, const fs::path& file) {
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) {
+        std::fprintf(stderr, "not a file: %s\n", path_utf8(file).c_str());
+        return 1;
+    }
+    ExtractOptions xopt;
+    xopt.pdftotext = cfg.pdftotext;
+    const std::string ext = lower_ext(file);
+    const Extracted ex = extract_text(file, ext, xopt);
+    const Classifier clf(cfg);
+    std::vector<HitInfo> hits;
+    const Decision d = clf.classify(fold(path_utf8(file.stem())), ext, ex.text, &hits);
+
+    const char* status = ex.status == ExtractStatus::Ok ? "ok" : ex.status == ExtractStatus::Failed ? "FAILED" : "unsupported";
+    std::printf("file: %s\nextract: %s, %zu folded bytes\n", path_utf8(file).c_str(), status, ex.text.size());
+    for (size_t s = 0; s < cfg.subjects.size(); ++s) {
+        if (d.scores[s] == 0) continue;
+        std::printf("\n%-6s %4d\n", cfg.subjects[s].code.c_str(), d.scores[s]);
+        std::vector<const HitInfo*> mine;
+        for (const HitInfo& h : hits)
+            if (h.subject == static_cast<int>(s)) mine.push_back(&h);
+        std::stable_sort(mine.begin(), mine.end(), [](const HitInfo* a, const HitInfo* b) { return a->points > b->points; });
+        for (const HitInfo* h : mine)
+            std::printf("  %+4d  %-5s x%d  %s\n", h->points, source_label(h->source), h->hits, h->pattern.c_str());
+    }
+    std::printf("\nbest %d, second %d (min_score %d, min_margin %.2f)\n", d.best, d.second, cfg.min_score, cfg.min_margin);
+    if (d.subject < 0) std::printf("verdict: keep (no subject passes the thresholds)\n");
+    else std::printf("verdict: move -> %s\n", cfg.subjects[d.subject].code.c_str());
+    return 0;
 }
 
 }  // namespace
@@ -98,18 +145,31 @@ int main() {
     if (args.bad || (args.install && args.uninstall)) {
         std::fprintf(stderr,
                      "usage: filesolver [--once] [--dry-run] [--rescan] [--config FILE] [--install | --uninstall]\n"
+                     "       filesolver [--config FILE] --explain FILE\n"
                      "  (no flags)   watch Downloads and sort new files (use filesolverw.exe for no window)\n"
                      "  --once       sort what is in Downloads now, then exit\n"
                      "  --dry-run    like --once, but only print what would be moved\n"
                      "  --rescan     forget files already judged as not uni material\n"
                      "  --install    start filesolverw.exe (next to this exe) at login\n"
-                     "  --uninstall  remove the login entry\n");
+                     "  --uninstall  remove the login entry\n"
+                     "  --explain    classify one file (no move) and show the keyword hits behind the scores\n");
         return 64;
     }
     if (args.install || args.uninstall) {
         const bool ok = set_autostart(args.install);
         std::printf("%s %s\n", args.install ? "autostart install" : "autostart removal", ok ? "ok" : "FAILED");
         return ok ? 0 : 1;
+    }
+
+    if (!args.explain.empty()) {
+        const fs::path cfg_path = args.config.empty() ? exe_dir() / L"subjects.cfg" : args.config;
+        try {
+            const Config cfg = load_config(cfg_path);
+            return explain_file(cfg, args.explain);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "config error (%s): %s\n", path_utf8(cfg_path).c_str(), e.what());
+            return 2;
+        }
     }
 
     enter_background_mode();
