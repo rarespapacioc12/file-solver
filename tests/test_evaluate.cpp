@@ -1,5 +1,6 @@
 #include "check.hpp"
 #include "evaluate.hpp"
+#include "fold.hpp"
 
 using namespace fsolve;
 namespace fs = std::filesystem;
@@ -69,4 +70,34 @@ TEST(evaluate_candidates_skip_binaries_and_build_dirs) {
     lim.max_files = 2;
     CHECK_EQ(eval_candidates(t.path, lim).size(), size_t(2));
     CHECK(eval_candidates(t.path / "missing", lim).empty());
+}
+
+TEST(evaluate_semantic_leave_one_out_counts) {
+    const Config cfg = fsolve::parse_config(
+        "root = x\n[AF]\ndest = AF\n!4 dijkstra\n[PF]\ndest = PF\n6 haskell\n[PC]\ndest = keep\n50 programare competitiva\n");
+    const fsolve::Classifier clf(cfg);
+    std::vector<fsolve::EvalDoc> docs;
+    auto add = [&](int truth, const char* text) {
+        fsolve::EvalDoc e;
+        e.truth = truth;
+        e.vec = fsolve::term_vector(fsolve::fold(text));
+        e.d = clf.classify("x", ".txt", fsolve::fold(text));
+        e.name = "x";
+        e.file = text;
+        docs.push_back(std::move(e));
+    };
+    add(0, "grafuri orientate drumuri minime muchii");
+    add(0, "grafuri ponderate arbori partiali muchii");
+    add(0, "flux maxim grafuri muchii retele");
+    add(1, "functii de ordin inalt liste recursivitate foldr");
+    add(1, "clase de tipuri functori monade liste");
+    add(1, "functori monade recursivitate foldr");
+    add(0, "");  // no text: abstains
+    const fsolve::SemanticEval r = fsolve::evaluate_semantic(cfg, docs);
+    CHECK_EQ(r.files, 7);
+    CHECK(r.none >= 1);
+    CHECK_EQ(r.propose + r.ambiguous + r.none, 7);
+    CHECK(r.propose_correct >= 4);                   // held-out documents still land on their subject
+    CHECK_EQ(r.keyword_undecided, 7);                // no keyword winner in any of them
+    CHECK_EQ(r.rescued + r.rescued_wrong, r.propose);
 }

@@ -1,2 +1,6 @@
 ﻿build/
 
+
+# Personal / third-party documents that sit next to the repo
+/*.pdf
+/FileSolver_MASTER_PROMPT.md

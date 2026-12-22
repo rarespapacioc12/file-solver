@@ -14,7 +14,7 @@ void trim_memory() {
 }
 
 std::string describe(const SortStats& s) {
-    return "moved " + std::to_string(s.moved) + ", kept " + std::to_string(s.kept) + ", skipped " +
+    return "moved " + std::to_string(s.moved) + ", desktop " + std::to_string(s.filed) + ", review " + std::to_string(s.queued) + ", kept " + std::to_string(s.kept) + ", skipped " +
            std::to_string(s.skipped) + ", busy " + std::to_string(s.retry) + ", errors " + std::to_string(s.errors);
 }
 
@@ -32,6 +32,8 @@ SortStats sort_existing(const fs::path& dir, Sorter& sorter, std::vector<fs::pat
     for (const auto& f : files) {
         switch (sorter.handle(f)) {
             case Outcome::Moved: ++st.moved; break;
+            case Outcome::Filed: ++st.filed; break;
+            case Outcome::Queued: ++st.queued; break;
             case Outcome::Kept: ++st.kept; break;
             case Outcome::Skipped: ++st.skipped; break;
             case Outcome::Retry: ++st.retry; if (retry) retry->push_back(f); break;

@@ -233,3 +233,92 @@ TEST(extract_pdf_not_a_pdf_is_ok_and_cacheable) {
     CHECK(r.status == ExtractStatus::Ok);
     CHECK(r.text.empty());
 }
+
+TEST(extract_rtf_drops_control_words_and_decodes_escapes) {
+    std::string out;
+    rtf_text_append("{\\rtf1\\ansi\\ansicpg1250{\\fonttbl{\\f0 Calibri;}}{\\*\\generator Riched20;}"
+                    "\\f0\\fs22 Laborator\\par Sisteme de operare: proces\\'ba copil\\par "
+                    "Probabilit\\u259?\\'fei}",
+                    out, 1000);
+    CHECK(out.find("laborator") != std::string::npos);
+    CHECK(out.find("sisteme de operare") != std::string::npos);
+    CHECK(out.find("procesa copil") == std::string::npos);
+    CHECK(out.find("process copil") != std::string::npos);  // \'ba = s-cedilla
+    CHECK(out.find("probabilitati") != std::string::npos);  // \u259 = a-breve, ? skipped, \'fe = t-cedilla
+    CHECK(out.find("calibri") == std::string::npos);
+    CHECK(out.find("riched") == std::string::npos);
+    CHECK(out.find("fs22") == std::string::npos);
+}
+
+TEST(extract_rtf_file_via_extract_text) {
+    tst::TempDir t("extract");
+    tst::write_file(t.path / "a.rtf", "{\\rtf1 Programare functionala in Haskell}");
+    ExtractOptions o;
+    auto r = extract_text(t.path / "a.rtf", ".rtf", o);
+    CHECK(r.status == ExtractStatus::Ok);
+    CHECK(r.text.find("programare functionala in haskell") != std::string::npos);
+}
+
+TEST(extract_office_metadata_only_on_request) {
+    tst::TempDir t("extract");
+    const std::string z = make_zip({{"word/document.xml", "<w:p><w:t>Corp</w:t></w:p>"},
+                                    {"docProps/core.xml", "<cp:coreProperties><dc:title>Algoritmi Fundamentali</dc:title>"
+                                                          "<cp:keywords>grafuri</cp:keywords></cp:coreProperties>"}});
+    tst::write_file(t.path / "a.docx", z);
+    ExtractOptions o;
+    auto r = extract_text(t.path / "a.docx", ".docx", o);
+    CHECK(r.meta.empty());
+    CHECK(r.text.find("algoritmi") == std::string::npos);  // metadata never enters the scored text
+    o.meta = true;
+    r = extract_text(t.path / "a.docx", ".docx", o);
+    CHECK(r.meta.find("algoritmi fundamentali") != std::string::npos);
+    CHECK(r.meta.find("grafuri") != std::string::npos);
+    CHECK(r.text.find("corp") != std::string::npos);
+}
+
+TEST(extract_pdfinfo_output_parsing) {
+    std::string out;
+    pdfinfo_meta_append("Title:           Tema Laborator 5 \xE2\x80\x93 explica\xC8\x9Bii\r\nSubject:         (unspecified)\n"
+                        "Keywords:        grafuri, BFS\nProducer:        ReportLab\n",
+                        out, 1000);
+    CHECK(out.find("tema laborator 5") != std::string::npos);
+    CHECK(out.find("explicatii") != std::string::npos);
+    CHECK(out.find("grafuri") != std::string::npos);
+    CHECK(out.find("unspecified") == std::string::npos);
+    CHECK(out.find("reportlab") == std::string::npos);
+}
+
+TEST(extract_pdf_metadata_via_pdfinfo) {
+    tst::TempDir t("extract");
+    std::string pdf = kMiniPdf;
+    pdf.replace(pdf.find("trailer<</Root 1 0 R>>"), 22,
+                "6 0 obj<</Title(Curs Algoritmi Fundamentali)>>endobj\ntrailer<</Root 1 0 R/Info 6 0 R>>");
+    tst::write_file(t.path / "c.pdf", pdf);
+    ExtractOptions o;
+    o.pdftotext = L"pdftotext.exe";
+    o.pdfinfo = L"pdfinfo.exe";
+    o.meta = true;
+    auto r = extract_text(t.path / "c.pdf", ".pdf", o);
+    CHECK(r.status == ExtractStatus::Ok);
+    CHECK(r.meta.find("curs algoritmi fundamentali") != std::string::npos);
+}
+
+TEST(extract_corrupt_and_empty_files_never_fail_permanently) {
+    tst::TempDir t("extract");
+    ExtractOptions o;
+    tst::write_file(t.path / "bad.docx", "PK\x03\x04 truncated garbage");
+    auto r = extract_text(t.path / "bad.docx", ".docx", o);
+    CHECK(r.status == ExtractStatus::Ok);  // judged by name, verdict cacheable
+    CHECK(r.text.empty());
+    tst::write_file(t.path / "empty.txt", "");
+    r = extract_text(t.path / "empty.txt", ".txt", o);
+    CHECK(r.status == ExtractStatus::Ok);
+    CHECK(r.text.empty());
+    tst::write_file(t.path / "bad.rtf", "{\\rtf1 {{{{ \\'zz \\u");
+    r = extract_text(t.path / "bad.rtf", ".rtf", o);
+    CHECK(r.status == ExtractStatus::Ok);
+    tst::write_file(t.path / "bad.doc", std::string(100, '\0'));
+    r = extract_text(t.path / "bad.doc", ".doc", o);
+    CHECK(r.status == ExtractStatus::Ok);
+    CHECK(r.text.empty());
+}

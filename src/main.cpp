@@ -1,4 +1,7 @@
+#include "categorize.hpp"
 #include "classifier.hpp"
+#include "commands.hpp"
+#include "journal.hpp"
 #include "cli.hpp"
 #include "config.hpp"
 #include "evaluate.hpp"
@@ -15,6 +18,7 @@
 #include <algorithm>
 #include <iterator>
 #include <chrono>
+#include <memory>
 
 #ifndef FSOLVE_CONSOLE
 #define FSOLVE_CONSOLE 0
@@ -121,14 +125,14 @@ const char* source_label(HitSource s) {
 }
 
 // Classify one file (no move, no cache) and print where every point came from.
-int explain_file(const Config& cfg, const fs::path& file) {
+int explain_file(const AppContext& ctx, const fs::path& file) {
+    const Config& cfg = ctx.cfg;
     std::error_code ec;
     if (!fs::is_regular_file(file, ec)) {
         std::fprintf(stderr, "not a file: %s\n", path_utf8(file).c_str());
         return 1;
     }
-    ExtractOptions xopt;
-    xopt.pdftotext = cfg.pdftotext;
+    const ExtractOptions xopt = extract_options(cfg, cfg.semantic);
     const std::string ext = lower_ext(file);
     const Extracted ex = extract_text(file, ext, xopt);
     const Classifier clf(cfg);
@@ -156,6 +160,43 @@ int explain_file(const Config& cfg, const fs::path& file) {
     else if (d.subject < 0) std::printf("verdict: keep (no subject passes the thresholds)\n");
     else if (cfg.subjects[d.subject].keep) std::printf("verdict: keep (decoy %s wins)\n", cfg.subjects[d.subject].code.c_str());
     else std::printf("verdict: move -> %s\n", cfg.subjects[d.subject].code.c_str());
+
+    // What would happen to it as non-uni material (shown even when non_academic = keep).
+    if (!cfg.categories.empty() && (d.subject < 0 || cfg.subjects[d.subject].keep)) {
+        const char* mode = cfg.non_academic == NonAcademic::Desktop ? "" : " [non_academic = keep: not applied]";
+        if (ex.status == ExtractStatus::Failed) {
+            std::printf("desktop: no (extraction failed; retried later)%s\n", mode);
+        } else if (!no_academic_evidence(cfg, d, ext)) {
+            std::printf("desktop: no (academic evidence: stays in Downloads)%s\n", mode);
+        } else {
+            const int c = Categorizer(cfg).categorize(fold(path_utf8(file.stem())), ext);
+            const FileKind kind = file_kind(file);
+            if (c < 0) std::printf("desktop: no category matches%s\n", mode);
+            else if (!kind_agrees(ext, kind))
+                std::printf("desktop: no (type mismatch: %s but content is %s)%s\n", ext.c_str(), kind_name(kind), mode);
+            else
+                std::printf("desktop: -> %s (%s)%s\n", cfg.categories[c].name.c_str(),
+                            path_utf8(cfg.categories[c].dest).c_str(), mode);
+        }
+    }
+
+    // The semantic stage's opinion (only consulted when the keyword rules do not move the file).
+    if (cfg.semantic) {
+        const AcademicTree tree = scan_academic(cfg);
+        SemanticIndex idx;
+        const std::string summary = build_semantic(ctx, tree, idx);
+        if (!ex.meta.empty()) std::printf("\nmetadata: %s\n", ex.meta.c_str());
+        const bool no_text = term_vector(ex.text, 8).size() < 3;
+        const std::string stem = fold(path_utf8(file.stem()));
+        const TermVec doc = no_text ? TermVec{} : term_vector(ex.meta + " " + stem + " " + ex.text);
+        const SemanticVerdict v = judge(idx, cfg, doc, stem, d);
+        std::printf("\nsemantic (%s):\n", summary.c_str());
+        for (const Candidate& c : v.top)
+            std::printf("  %-10s %.3f\n", idx.profiles()[c.profile].label.c_str(), c.score);
+        std::printf("semantic verdict: %s%s%s (score %.2f): %s\n", tier_name(v.tier), v.profile >= 0 ? " " : "",
+                    v.profile >= 0 ? idx.profiles()[v.profile].label.c_str() : "", v.confidence, v.reason.c_str());
+        if (d.subject >= 0 && !cfg.subjects[d.subject].keep) std::printf("  (not used: the keyword verdict wins)\n");
+    }
     return 0;
 }
 
@@ -177,8 +218,9 @@ int evaluate_dir(const Config& cfg, const fs::path& dir) {
         std::fprintf(stderr, "not a folder: %s\n", path_utf8(dir).c_str());
         return 1;
     }
-    ExtractOptions xopt;
-    xopt.pdftotext = cfg.pdftotext;
+    const ExtractOptions xopt = extract_options(cfg, cfg.semantic);
+    std::vector<EvalDoc> docs;
+    int failed = 0;
     const Classifier clf(cfg);
     const EvalLimits lim;
     std::vector<SubjectEval> results(cfg.subjects.size());
@@ -189,8 +231,19 @@ int evaluate_dir(const Config& cfg, const fs::path& dir) {
         for (const fs::path& file : eval_candidates(folder, lim)) {
             const std::string ext = lower_ext(file);
             const Extracted ex = extract_text(file, ext, xopt);
-            const Decision d = clf.classify(fold(path_utf8(file.stem())), ext, ex.text);
+            if (ex.status == ExtractStatus::Failed) ++failed;
+            const std::string stem = fold(path_utf8(file.stem()));
+            const Decision d = clf.classify(stem, ext, ex.text);
             tally(cfg, s, d, path_utf8(file.lexically_relative(folder)), results[s]);
+            if (cfg.semantic) {
+                EvalDoc e;
+                e.truth = s;
+                e.vec = term_vector(ex.text, 8).size() < 3 ? TermVec{} : term_vector(ex.meta + " " + stem + " " + ex.text);
+                e.d = d;
+                e.name = stem;
+                e.file = sub.code + "/" + path_utf8(file.lexically_relative(folder));
+                docs.push_back(std::move(e));
+            }
         }
         const SubjectEval& r = results[s];
         std::printf("%-6s files %4d  correct %4d  wrong %3d  undecided %4d\n", sub.code.c_str(), r.files, r.correct,
@@ -206,6 +259,19 @@ int evaluate_dir(const Config& cfg, const fs::path& dir) {
     std::printf("\noverall: files %d, correct %d, wrong %d, undecided %d; precision %s (correct/moved), "
                 "recall %.1f%% (correct/files)\n",
                 t.files, t.correct, t.wrong, t.undecided, precision, 100.0 * t.recall());
+    if (failed) std::printf("note: %d files could not be extracted this run (timeouts?) and count as undecided\n", failed);
+    if (cfg.semantic) {
+        const SemanticEval r = evaluate_semantic(cfg, docs);
+        auto pct = [](int a, int b) { return b ? 100.0 * a / b : 0.0; };
+        std::printf("\nsemantic stage (leave-one-out, min_similarity %.2f, min_margin %.2f):\n", cfg.semantic_min_similarity,
+                    cfg.semantic_min_margin);
+        std::printf("  propose   %4d  correct %d (precision %.1f%%)\n", r.propose, r.propose_correct, pct(r.propose_correct, r.propose));
+        std::printf("  ambiguous %4d  truth among candidates %d\n", r.ambiguous, r.ambiguous_has_truth);
+        std::printf("  none      %4d  (abstained: %.1f%%)\n", r.none, pct(r.none, r.files));
+        std::printf("  keyword-undecided files %d: rescued correctly %d, wrongly %d (they would be review proposals)\n",
+                    r.keyword_undecided, r.rescued, r.rescued_wrong);
+        for (const std::string& w : r.wrong) std::printf("    WRONG %s\n", w.c_str());
+    }
     return 0;
 }
 
@@ -223,16 +289,27 @@ int main() {
                      "       filesolver [--config FILE] (--once | --dry-run) [--rescan]\n"
                      "       filesolver [--config FILE] --explain FILE\n"
                      "       filesolver [--config FILE] --evaluate DIR\n"
+                     "       filesolver [--config FILE] --scan | --review | --journal | --corrections\n"
+                     "       filesolver [--config FILE] --accept ID [--to SUBJECT] [--reason TEXT]\n"
+                     "       filesolver [--config FILE] --reject ID [--reason TEXT] | --undo ID|last | --forget ID\n"
+                     "       filesolver [--config FILE] --correct FILE --to SUBJECT [--reason TEXT]\n"
                      "       filesolver --install | --uninstall\n"
                      "  (no flags)   watch Downloads and sort new files (use filesolverw.exe for no window)\n"
                      "  --once       sort what is in Downloads now, then exit\n"
-                     "  --dry-run    like --once, but only print what would be moved\n"
+                     "  --dry-run    like --once, but only print what would be moved (subject and Desktop moves)\n"
                      "  --rescan     with --once/--dry-run: forget files already judged as not uni material\n"
                      "  --install    start filesolverw.exe (next to this exe) at login\n"
                      "  --uninstall  remove the login entry\n"
-                     "  --explain    classify one file (no move) and show the keyword hits behind the scores\n"
+                     "  --explain    classify one file (no move): keyword hits, verdict and Desktop category\n"
                      "  --evaluate   classify the files of already-sorted subject folders under DIR (no move)\n"
-                     "               and report per-subject accuracy\n");
+                     "               and report per-subject accuracy (plus the semantic stage, leave-one-out)\n"
+                     "  --scan       show the faculty folder tree as discovered; rebuild subject profiles\n"
+                     "  --review     list suggestions waiting for a decision\n"
+                     "  --accept     move a suggested file (--to: to another subject; remembered as a correction)\n"
+                     "  --reject     close a suggestion; the file stays where it is\n"
+                     "  --journal    recent moves with their ids;  --undo ID|last: put a move back (verified)\n"
+                     "  --correct    tell FileSolver where FILE really belongs (remembered, file moved there)\n"
+                     "  --corrections / --forget ID   list / delete remembered corrections\n");
         return 64;
     }
     if (mode == Mode::Install || mode == Mode::Uninstall) {
@@ -242,23 +319,61 @@ int main() {
         return ok ? 0 : 1;
     }
 
-    if (mode == Mode::Explain || mode == Mode::Evaluate) {
-        const fs::path cfg_path = args.has_config ? args.config : exe_dir() / L"subjects.cfg";
-        Config cfg;
+    // Per-user state (log, journal, review queue, caches). FILESOLVER_DATA overrides it (tests, portable use).
+    const fs::path data = [] {
+        const wchar_t* env = _wgetenv(L"FILESOLVER_DATA");
+        return env && *env ? fs::path(env) : known_folder(FOLDERID_LocalAppData) / L"FileSolver";
+    }();
+    const fs::path cfg_path = args.has_config ? args.config : exe_dir() / L"subjects.cfg";
+    auto load = [&](AppContext& ctx, std::string* text) -> bool {
         try {
-            cfg = load_config(cfg_path);
+            const std::string t = read_text_file(cfg_path);
+            ctx.cfg = parse_config(t);
+            if (text) *text = t;
         } catch (const std::exception& e) {
-            std::fprintf(stderr, "config error (%s): %s\n", path_utf8(cfg_path).c_str(), e.what());
-            return 2;
+            const std::string msg = "config error (" + path_utf8(cfg_path) + "): " + e.what();
+            if (text) log_line(msg);
+            else std::fprintf(stderr, "%s\n", msg.c_str());
+            return false;
         }
+        ctx.data = data;
+        if (ctx.cfg.downloads.empty()) ctx.cfg.downloads = known_folder(FOLDERID_Downloads);
+        if (ctx.cfg.desktop.empty()) ctx.cfg.desktop = known_folder(FOLDERID_Desktop);
+        if (ctx.cfg.pdfinfo.empty()) {
+            const fs::path guess = ctx.cfg.pdftotext.parent_path() / L"pdfinfo.exe";
+            std::error_code e;
+            if (!ctx.cfg.pdftotext.parent_path().empty() && fs::exists(guess, e)) ctx.cfg.pdfinfo = guess;
+        }
+        return true;
+    };
+
+    if (mode != Mode::Once && mode != Mode::Watch) {
+        // One-shot tools: they print to the console and share the data folder with the watcher.
+        AppContext ctx;
+        if (!load(ctx, nullptr)) return 2;
+        std::error_code ec;
+        fs::create_directories(data, ec);
+        auto w = [](const std::wstring& s) { return path_utf8(fs::path(s)); };
         try {
-            return mode == Mode::Explain ? explain_file(cfg, args.explain) : evaluate_dir(cfg, args.evaluate);
+            switch (mode) {
+                case Mode::Explain: return explain_file(ctx, args.explain);
+                case Mode::Evaluate: return evaluate_dir(ctx.cfg, args.evaluate);
+                case Mode::Scan: return cmd_scan(ctx);
+                case Mode::Review: return cmd_review(ctx);
+                case Mode::Accept: return cmd_accept(ctx, w(args.accept), w(args.to), w(args.reason));
+                case Mode::Reject: return cmd_reject(ctx, w(args.reject), w(args.reason));
+                case Mode::Journal: return cmd_journal(ctx);
+                case Mode::Undo: return cmd_undo(ctx, w(args.undo));
+                case Mode::Correct: return cmd_correct(ctx, args.correct, w(args.to), w(args.reason));
+                case Mode::Corrections: return cmd_corrections(ctx);
+                case Mode::Forget: return cmd_forget(ctx, w(args.forget));
+                default: return 64;
+            }
         } catch (const std::exception& e) {
-            std::fprintf(stderr, "%s error: %s\n", mode == Mode::Explain ? "explain" : "evaluate", e.what());
+            std::fprintf(stderr, "error: %s\n", e.what());
             return 3;
         }
     }
-    if (mode != Mode::Once && mode != Mode::Watch) return 64;  // unreachable: every mode is handled above
     const bool once = mode == Mode::Once;
 
     enter_background_mode();
@@ -269,22 +384,18 @@ int main() {
         mutex = CreateMutexW(nullptr, FALSE, L"Local\\FileSolver.Watcher");
         if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;  // already running
     }
-    const fs::path data = known_folder(FOLDERID_LocalAppData) / L"FileSolver";
     std::error_code ec;
     fs::create_directories(data, ec);
     log_init(data / L"filesolver.log", FSOLVE_CONSOLE != 0);
 
-    const fs::path cfg_path = args.has_config ? args.config : exe_dir() / L"subjects.cfg";
+    AppContext ctx;
     std::string cfg_text;
-    Config cfg;
-    try {
-        cfg_text = read_text_file(cfg_path);
-        cfg = parse_config(cfg_text);
-    } catch (const std::exception& e) {
-        log_line("config error (" + path_utf8(cfg_path) + "): " + e.what());
+    if (!load(ctx, &cfg_text)) return 2;
+    Config& cfg = ctx.cfg;
+    if (const std::string err = check_folders(cfg); !err.empty()) {
+        log_line("config error (" + path_utf8(cfg_path) + "): " + err);
         return 2;
     }
-    if (cfg.downloads.empty()) cfg.downloads = known_folder(FOLDERID_Downloads);
 
     const uint64_t fp = fnv1a(cfg_text.data(), cfg_text.size()) ^ kCacheVersion;
     wchar_t seen_name[48];
@@ -306,10 +417,55 @@ int main() {
     SeenCache cache(seen_file, fp);
     Sorter sorter(cfg, cache, args.dry_run);
 
+    // Reliability and learning services: journal (undo/recovery), review queue,
+    // corrections, folder tree; semantic profiles and AI only when configured.
+    Journal journal(data_path(ctx, kJournalFile));
+    if (!args.dry_run)
+        if (const int n = journal.recover()) log_line("journal: settled " + std::to_string(n) + " interrupted move(s)");
+    ReviewQueue review(data_path(ctx, kReviewFile));
+    Corrections corrections(data_path(ctx, kCorrectionsFile));
+    AcademicTree tree = scan_academic(cfg);
+    SemanticIndex index;
+    std::unique_ptr<AiProvider> ai;
+    AiCache ai_cache(data_path(ctx, kAiCacheFile));
+    ULONGLONG built_at = 0;
+    if (cfg.semantic) {
+        log_line("semantic: building subject profiles");
+        log_line(build_semantic(ctx, tree, index));
+        built_at = GetTickCount64();
+        std::string why;
+        ai = make_provider(cfg, why);
+        if (ai) log_line("ai: " + ai->name() + " for ambiguous documents (suggestions only, reviewed)");
+        else if (cfg.ai_provider != "none") log_line("ai: disabled: " + why);
+    }
+    SorterServices svc;
+    svc.journal = args.dry_run ? nullptr : &journal;
+    svc.review = &review;
+    svc.corrections = &corrections;
+    svc.tree = &tree;
+    if (cfg.semantic) {
+        svc.semantic = &index;
+        svc.ai = ai.get();
+        svc.ai_cache = &ai_cache;
+        // Folders change (new subject, new documents): rebuild at most every 10 minutes,
+        // cheaply, since unchanged files come from the term-vector cache.
+        svc.refresh = [&] {
+            if (GetTickCount64() - built_at < 10 * 60 * 1000) return;
+            tree = scan_academic(cfg);
+            log_line("semantic: refresh: " + build_semantic(ctx, tree, index));
+            built_at = GetTickCount64();
+        };
+    } else {
+        svc.refresh = [&] {};
+    }
+    sorter.attach(std::move(svc));
+
     if (once) {
-        log_line(std::string(args.dry_run ? "dry run" : "sorting") + " " + path_utf8(cfg.downloads));
+        log_line(std::string(args.dry_run ? "dry run" : "sorting") + " " + path_utf8(cfg.downloads) +
+                 (cfg.non_academic == NonAcademic::Desktop ? " (non-uni files -> " + path_utf8(cfg.desktop) + ")" : ""));
         const SortStats st = sort_existing(cfg.downloads, sorter, nullptr);
         log_line("done: " + describe(st));
+        if (st.queued > 0 && !args.dry_run) log_line(std::to_string(st.queued) + " suggestion(s) waiting: filesolver --review");
         return st.errors > 0 ? 1 : 0;
     }
 

@@ -55,3 +55,32 @@ TEST(cli_conflicts_and_unknowns_are_usage_errors) {
     CHECK(mode_of({L"--dry-run", L"--autostart"}) == Mode::Usage);
     CHECK(mode_of({L"--config", L"a", L"--config", L"b"}) == Mode::Usage);
 }
+
+TEST(cli_review_and_reliability_commands) {
+    CHECK(mode_of({L"--scan"}) == Mode::Scan);
+    CHECK(mode_of({L"--config", L"c", L"--review"}) == Mode::Review);
+    CHECK(mode_of({L"--journal"}) == Mode::Journal);
+    CHECK(mode_of({L"--corrections"}) == Mode::Corrections);
+    CHECK(mode_of({L"--accept", L"a1b2c3d4"}) == Mode::Accept);
+    CHECK(mode_of({L"--accept", L"a1", L"--to", L"AF", L"--reason", L"graphs"}) == Mode::Accept);
+    CHECK(mode_of({L"--reject", L"a1", L"--reason", L"not uni"}) == Mode::Reject);
+    CHECK(mode_of({L"--undo", L"last"}) == Mode::Undo);
+    CHECK(mode_of({L"--correct", L"f.pdf", L"--to", L"SD"}) == Mode::Correct);
+    CHECK(mode_of({L"--forget", L"a1"}) == Mode::Forget);
+    const Args a = parse_args({L"--accept", L"a1", L"--to", L"AF"});
+    CHECK(a.accept == L"a1" && a.to == L"AF");
+}
+
+TEST(cli_review_commands_reject_bad_combinations) {
+    CHECK(mode_of({L"--correct", L"f.pdf"}) == Mode::Usage);           // needs --to
+    CHECK(mode_of({L"--to", L"AF"}) == Mode::Usage);                   // --to alone never starts the watcher
+    CHECK(mode_of({L"--reason", L"x"}) == Mode::Usage);
+    CHECK(mode_of({L"--review", L"--to", L"AF"}) == Mode::Usage);
+    CHECK(mode_of({L"--undo"}) == Mode::Usage);
+    CHECK(mode_of({L"--undo", L"--once"}) == Mode::Usage);
+    CHECK(mode_of({L"--scan", L"--review"}) == Mode::Usage);
+    CHECK(mode_of({L"--accept", L"a", L"--reject", L"b"}) == Mode::Usage);
+    CHECK(mode_of({L"--scan", L"--dry-run"}) == Mode::Usage);
+    CHECK(mode_of({L"--journal", L"--autostart"}) == Mode::Usage);
+    CHECK(mode_of({L"--scan", L"--scan"}) == Mode::Usage);
+}

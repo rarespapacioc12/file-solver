@@ -125,3 +125,87 @@ TEST(config_bang_marks_anchor_keywords) {
     try { parse_config("root = x\n[A]\ndest = a\n!!3 pattern\n"); } catch (const std::exception&) { threw = true; }
     CHECK(threw);
 }
+
+TEST(config_parses_categories_and_non_academic_mode) {
+    auto cfg = fsolve::parse_config(
+        "root = C:\\uni\ndesktop = D:\\Desk\nnon_academic = desktop\n"
+        "[PF]\ndest = PF\n!6 haskell\n"
+        "[category Installers]\ndest = Installers\next = EXE msi\nname *Setup*\nname install*\n"
+        "[category Misc]\ndest = Other\\Misc\next = *\n");
+    CHECK(cfg.desktop == std::filesystem::path(L"D:\\Desk"));
+    CHECK(cfg.non_academic == fsolve::NonAcademic::Desktop);
+    CHECK_EQ(cfg.subjects.size(), size_t(1));
+    CHECK_EQ(cfg.categories.size(), size_t(2));
+    const auto& in = cfg.categories[0];
+    CHECK_EQ(in.name, std::string("Installers"));
+    CHECK(in.exts == (std::vector<std::string>{".exe", ".msi"}));
+    CHECK_EQ(in.names.size(), size_t(2));
+    CHECK(in.names[0].suffix && in.names[0].prefix);
+    CHECK_EQ(in.names[0].pattern, std::string("setup"));
+    CHECK(!in.names[1].suffix && in.names[1].prefix);
+    CHECK(cfg.categories[1].exts == (std::vector<std::string>{"*"}));
+}
+
+TEST(config_non_academic_defaults_to_keep) {
+    auto cfg = fsolve::parse_config("root = x\n[A]\ndest = a\n5 foo\n");
+    CHECK(cfg.non_academic == fsolve::NonAcademic::Keep);
+    CHECK(cfg.categories.empty());
+}
+
+static bool rejects(const std::string& text) {
+    try { fsolve::parse_config(text); } catch (const std::runtime_error&) { return true; }
+    return false;
+}
+
+TEST(config_rejects_bad_categories) {
+    CHECK(rejects("root = x\nnon_academic = maybe\n"));
+    CHECK(rejects("root = x\nnon_academic = desktop\n"));                     // no categories
+    CHECK(rejects("root = x\n[category ]\ndest = a\next = .png\n"));         // empty name
+    CHECK(rejects("root = x\n[category A]\next = .png\n"));                  // no dest
+    CHECK(rejects("root = x\n[category A]\ndest = a\n"));                    // no rules
+    CHECK(rejects("root = x\n[category A]\ndest = a\n5 foo\n"));             // weights not allowed
+    CHECK(rejects("root = x\n[category A]\ndest = a\nkeep = 1\next = .a\n"));
+    CHECK(rejects("root = x\n[category A]\ndest = a\next = .a\n[category A]\ndest = b\next = .b\n"));
+    CHECK(rejects("root = x\n[A]\ndest = a\next = *\n"));                    // * only for categories
+}
+
+TEST(config_rejects_destinations_escaping_their_base) {
+    CHECK(rejects("root = x\n[A]\ndest = ..\\outside\n"));
+    CHECK(rejects("root = x\n[A]\ndest = AN 1\\..\\..\\x\n"));
+    CHECK(rejects("root = x\n[A]\ndest = C:\\Windows\n"));
+    CHECK(rejects("root = x\n[A]\ndest = \\Windows\n"));
+    CHECK(rejects("root = x\n[A]\ndest = .\n"));
+    CHECK(rejects("root = x\n[category A]\ndest = ..\\x\next = .a\n"));
+    CHECK(rejects("root = x\n[category A]\ndest = D:x\next = .a\n"));
+    CHECK(!rejects("root = x\n[A]\ndest = AN 1\\Semestrul 1\\SAI\n[B]\ndest = keep\n"));
+}
+
+TEST(config_path_helpers) {
+    using fsolve::path_within;
+    CHECK(fsolve::is_safe_relative(L"Images\\Screenshots"));
+    CHECK(!fsolve::is_safe_relative(L""));
+    CHECK(path_within(L"C:\\Users\\a\\Downloads\\x", L"c:\\users\\A\\downloads"));
+    CHECK(path_within(L"C:\\Users\\a\\Downloads\\", L"C:\\Users\\a\\Downloads"));
+    CHECK(path_within(L"C:/Users/a/Downloads", L"C:\\Users\\a\\Downloads"));
+    CHECK(!path_within(L"C:\\Users\\a\\Downloads2", L"C:\\Users\\a\\Downloads"));
+    CHECK(!path_within(L"C:\\Users\\a", L"C:\\Users\\a\\Downloads"));
+}
+
+TEST(config_check_folders_prevents_self_processing) {
+    auto cfg = fsolve::parse_config(
+        "root = C:\\u\\uni\nnon_academic = desktop\n[A]\ndest = a\n[category Img]\ndest = Images\next = .png\n");
+    cfg.downloads = L"C:\\u\\Downloads";
+    cfg.desktop = L"C:\\u\\Desktop";
+    CHECK(fsolve::check_folders(cfg).empty());
+    cfg.desktop = L"C:\\u\\Downloads";  // categories would land inside the watched folder
+    CHECK(!fsolve::check_folders(cfg).empty());
+    cfg.desktop = L"C:\\u";
+    cfg.categories[0].dest = L"Downloads";  // category folder == watched folder
+    CHECK(!fsolve::check_folders(cfg).empty());
+    cfg.non_academic = fsolve::NonAcademic::Keep;  // categories unused: not checked
+    CHECK(fsolve::check_folders(cfg).empty());
+    cfg.root = L"C:\\u\\Downloads";  // subject dest inside the watched folder
+    CHECK(!fsolve::check_folders(cfg).empty());
+    cfg.downloads.clear();
+    CHECK(!fsolve::check_folders(cfg).empty());
+}

@@ -71,3 +71,20 @@ TEST(matcher_with_no_patterns_matches_nothing) {
     m.build();
     CHECK(count_matches(m, "anything at all").empty());
 }
+
+TEST(matcher_suffix_pattern_skips_left_edge) {
+    fsolve::Matcher m;
+    const int setup = m.add("setup", false, true);
+    const int word = m.add("setup", false);
+    m.build();
+    std::vector<int> got;
+    m.scan("chromesetup x64", [&](int id) { got.push_back(id); });
+    CHECK(got == std::vector<int>{setup});
+    got.clear();
+    m.scan("setups", [&](int id) { got.push_back(id); });
+    CHECK(got.empty());  // right edge still checked
+    got.clear();
+    m.scan("my setup", [&](int id) { got.push_back(id); });
+    CHECK_EQ(got.size(), size_t(2));
+    (void)word;
+}

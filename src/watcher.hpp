@@ -6,7 +6,7 @@
 
 namespace fsolve {
 
-struct SortStats { int moved = 0, kept = 0, skipped = 0, retry = 0, errors = 0; };
+struct SortStats { int moved = 0, filed = 0, queued = 0, kept = 0, skipped = 0, retry = 0, errors = 0; };
 std::string describe(const SortStats& s);
 
 // Handles every entry currently in `dir`. Busy files are appended to *retry (if given).

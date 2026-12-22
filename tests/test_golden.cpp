@@ -1,5 +1,7 @@
 #include "check.hpp"
+#include "categorize.hpp"
 #include "classifier.hpp"
+#include "sorter.hpp"
 #include "fold.hpp"
 
 using namespace fsolve;
@@ -566,4 +568,58 @@ TEST(golden_review_electives_and_excluded_courses_stay) {
          "Sisteme embedded - Laborator 3\nMicrocontrolerul ARM Cortex-M în limbaj de asamblare: registrii, "
          "porti logice, complement față de 2, memorie cache."},
     });
+}
+
+// The shipped Desktop categories, by file name and extension only.
+static std::string desk(std::string_view name, std::string_view ext) {
+    static const Categorizer cat(golden_cfg());
+    const int c = cat.categorize(fold(name), ext);
+    return c < 0 ? "-" : path_utf8(golden_cfg().categories[c].dest);
+}
+
+TEST(golden_desktop_categories_shipped) {
+    CHECK(golden_cfg().non_academic == NonAcademic::Keep);  // opt-in only
+    CHECK_EQ(desk("Screenshot 2026-12-01 101010", ".png"), std::string("Images\\Screenshots"));
+    CHECK_EQ(desk("Captură de ecran 2026-11-30 221501", ".png"), std::string("Images\\Screenshots"));
+    CHECK_EQ(desk("IMG_20261201_101010", ".jpg"), std::string("Images\\Photos"));
+    CHECK_EQ(desk("WhatsApp Image 2026-11-21 at 04.22.00", ".jpeg"), std::string("Images\\Photos"));
+    CHECK_EQ(desk("logo", ".svg"), std::string("Images\\Graphics"));
+    CHECK_EQ(desk("meme", ".gif"), std::string("Images\\Miscellaneous"));
+    CHECK_EQ(desk("film", ".mkv"), std::string("Videos"));
+    CHECK_EQ(desk("melodie", ".mp3"), std::string("Audio"));
+    CHECK_EQ(desk("factura_noiembrie", ".pdf"), std::string("Documents\\PDFs"));
+    CHECK_EQ(desk("CV_Popescu", ".docx"), std::string("Documents\\Word"));
+    CHECK_EQ(desk("buget", ".xlsx"), std::string("Documents\\Spreadsheets"));
+    CHECK_EQ(desk("pitch", ".pptx"), std::string("Documents\\Presentations"));
+    CHECK_EQ(desk("arhiva", ".7z"), std::string("Archives"));
+    CHECK_EQ(desk("ChromeSetup", ".exe"), std::string("Installers"));
+    CHECK_EQ(desk("python-3.13.1-amd64", ".exe"), std::string("Executables"));
+    CHECK_EQ(desk("node-v22-x64", ".msi"), std::string("Installers"));
+    CHECK_EQ(desk("main", ".cpp"), std::string("Code\\Cpp"));
+    CHECK_EQ(desk("script", ".py"), std::string("Code\\Python"));
+    CHECK_EQ(desk("index", ".html"), std::string("Code\\Web"));
+    CHECK_EQ(desk("Discord", ".lnk"), std::string("Shortcuts"));
+    CHECK_EQ(desk("ceva", ".xyz"), std::string("-"));
+    CHECK_EQ(desk("ceva", ""), std::string("-"));
+}
+
+// Course-typed files never qualify for the Desktop, even without an anchor.
+TEST(golden_course_extensions_are_academic_evidence) {
+    const Config& cfg = golden_cfg();
+    static const Classifier clf(cfg);
+    for (std::string_view ext : {".hs", ".java", ".asm", ".r", ".cs", ".plsql"}) {
+        const Decision d = clf.classify(fold("solutie"), ext, fold("x = 1"));
+        CHECK(!no_academic_evidence(cfg, d, ext));
+    }
+    const Decision d = clf.classify(fold("solutie"), ".cpp", fold("int main() { return 0; }"));
+    CHECK(no_academic_evidence(cfg, d, ".cpp"));
+}
+
+// Shipped defaults: no AI, no remote endpoint, nothing moved without review.
+TEST(golden_shipped_ai_and_semantic_defaults_are_safe) {
+    const Config& cfg = golden_cfg();
+    CHECK_EQ(cfg.ai_provider, std::string("none"));
+    CHECK(!cfg.ai_allow_remote);
+    CHECK(!cfg.semantic_auto_move);
+    CHECK(cfg.ai_api_key_env.empty());
 }

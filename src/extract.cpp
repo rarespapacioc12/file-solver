@@ -5,7 +5,10 @@
 #include <windows.h>
 #include <algorithm>
 #include <cstring>
+#include <cctype>
 #include <initializer_list>
+#include <iterator>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -173,6 +176,11 @@ Extracted extract_pdf(const fs::path& file, const ExtractOptions& opt) {
     r.text.reserve(opt.max_text);
     fold_append(rr.out, r.text, opt.max_text);
     r.status = ExtractStatus::Ok;
+    if (opt.meta && !opt.pdfinfo.empty()) {
+        const std::wstring icmd = L"\"" + opt.pdfinfo.wstring() + L"\" -enc UTF-8 \"" + safe.path() + L"\"";
+        const RunResult ri = run_capture(icmd, 16 * 1024, 5000);
+        if (ri.started && !ri.timed_out && ri.exit_code == 0) pdfinfo_meta_append(ri.out, r.meta, opt.max_meta);
+    }
     return r;
 }
 
@@ -208,9 +216,22 @@ void strip_xml_append(std::string_view xml, std::string& out, size_t max_out) {
 
 namespace {
 
-void zip_entries_append(mz_zip_archive& zip, std::string& out, size_t max_out, bool office) {
+void zip_entries_append(mz_zip_archive& zip, std::string& out, size_t max_out, bool office, std::string* meta) {
     constexpr mz_uint64 kMaxEntry = 1u << 20;
     const mz_uint n = mz_zip_reader_get_num_files(&zip);
+    if (office && meta) {
+        for (const char* part : {"docProps/core.xml", "meta.xml"}) {
+            const int idx = mz_zip_reader_locate_file(&zip, part, nullptr, 0);
+            mz_zip_archive_file_stat st;
+            if (idx < 0 || !mz_zip_reader_file_stat(&zip, static_cast<mz_uint>(idx), &st) || st.m_uncomp_size > 256 * 1024)
+                continue;
+            size_t len = 0;
+            void* p = mz_zip_reader_extract_to_heap(&zip, static_cast<mz_uint>(idx), &len, 0);
+            if (!p) continue;
+            strip_xml_append(std::string_view(static_cast<const char*>(p), len), *meta, 2048);
+            mz_free(p);
+        }
+    }
     for (mz_uint i = 0; i < n && out.size() < max_out; ++i) {
         mz_zip_archive_file_stat st;
         if (!mz_zip_reader_file_stat(&zip, i, &st) || st.m_is_directory) continue;
@@ -274,15 +295,16 @@ size_t file_read_cb(void* opaque, mz_uint64 ofs, void* buf, size_t n) {
 
 }  // namespace
 
-void zip_text_append(const void* data, size_t size, std::string& out, size_t max_out, bool office) {
+void zip_text_append(const void* data, size_t size, std::string& out, size_t max_out, bool office, std::string* meta) {
     mz_zip_archive zip{};
     if (!mz_zip_reader_init_mem(&zip, data, size, 0)) return;
-    zip_entries_append(zip, out, max_out, office);
+    zip_entries_append(zip, out, max_out, office, meta);
     mz_zip_reader_end(&zip);
 }
 
 namespace {
-bool zip_file_text_append(const fs::path& file, uint64_t size, std::string& out, size_t max_out, bool office) {
+bool zip_file_text_append(const fs::path& file, uint64_t size, std::string& out, size_t max_out, bool office,
+                          std::string* meta) {
     HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
@@ -290,7 +312,7 @@ bool zip_file_text_append(const fs::path& file, uint64_t size, std::string& out,
     zip.m_pRead = file_read_cb;
     zip.m_pIO_opaque = h;
     if (mz_zip_reader_init(&zip, size, 0)) {
-        zip_entries_append(zip, out, max_out, office);
+        zip_entries_append(zip, out, max_out, office, meta);
         mz_zip_reader_end(&zip);
     }
     CloseHandle(h);
@@ -343,11 +365,203 @@ void binary_strings_append(std::string_view b, std::string& out, size_t max_out)
     run.flush(out, max_out);
 }
 
+namespace {
+// Windows-1250 (Central European, Romanian) for \'xx escapes; only the letters we fold matter.
+char32_t cp1250(unsigned char c) {
+    switch (c) {
+        case 0xAA: return 0x015E; case 0xBA: return 0x015F;  // Ş ş
+        case 0xDE: return 0x0162; case 0xFE: return 0x0163;  // Ţ ţ
+        case 0xC3: return 0x0102; case 0xE3: return 0x0103;  // Ă ă
+        case 0xC2: return 0x00C2; case 0xE2: return 0x00E2;  // Â â
+        case 0xCE: return 0x00CE; case 0xEE: return 0x00EE;  // Î î
+        default: return c < 0x80 ? c : 0x20;
+    }
+}
+void append_cp(std::string& s, char32_t cp) {
+    if (cp < 0x80) s.push_back(static_cast<char>(cp));
+    else if (cp < 0x800) {
+        s.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        s.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        s.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+bool is_hex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+int hexval(char c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; }
+}  // namespace
+
+void rtf_text_append(std::string_view r, std::string& out, size_t max_out) {
+    // Destinations whose content is not document text.
+    static const std::string_view kSkip[] = {"fonttbl", "colortbl", "stylesheet", "info", "pict", "object",
+                                             "header", "footer", "themedata", "colorschememapping",
+                                             "datastore", "latentstyles", "generator", "listtable",
+                                             "listoverridetable", "rsidtbl", "xmlnstbl", "fldinst"};
+    std::string plain;
+    std::vector<int> skip_stack{0};  // per group: 1 = skipping
+    int uc_skip = 0;                  // chars to skip after \uN (fallback representation)
+    for (size_t i = 0; i < r.size() && plain.size() < max_out * 2; ++i) {
+        const char c = r[i];
+        const bool skipping = skip_stack.back() != 0;
+        if (c == '{') { skip_stack.push_back(skip_stack.back()); continue; }
+        if (c == '}') { if (skip_stack.size() > 1) skip_stack.pop_back(); continue; }
+        if (c == '\\' && i + 1 < r.size()) {
+            const char n = r[i + 1];
+            if (n == '\'' && i + 3 < r.size() && is_hex(r[i + 2]) && is_hex(r[i + 3])) {
+                if (!skipping && uc_skip == 0) append_cp(plain, cp1250(static_cast<unsigned char>(hexval(r[i + 2]) * 16 + hexval(r[i + 3]))));
+                else if (uc_skip > 0) --uc_skip;
+                i += 3;
+                continue;
+            }
+            if (n == '*') { skip_stack.back() = 1; ++i; continue; }  // \* = ignorable destination
+            if (n == '\\' || n == '{' || n == '}') { if (!skipping) plain.push_back(n); ++i; continue; }
+            if (!std::isalpha(static_cast<unsigned char>(n))) { if (!skipping && n == '~') plain.push_back(' '); ++i; continue; }
+            size_t j = i + 1;
+            while (j < r.size() && std::isalpha(static_cast<unsigned char>(r[j]))) ++j;
+            const std::string_view word = r.substr(i + 1, j - i - 1);
+            bool neg = false;
+            if (j < r.size() && r[j] == '-') { neg = true; ++j; }
+            long num = 0;
+            bool has_num = false;
+            while (j < r.size() && std::isdigit(static_cast<unsigned char>(r[j]))) { num = num * 10 + (r[j] - '0'); ++j; has_num = true; }
+            if (neg) num = -num;
+            if (j < r.size() && r[j] == ' ') ++j;  // delimiter space belongs to the control word
+            i = j - 1;
+            if (std::find(std::begin(kSkip), std::end(kSkip), word) != std::end(kSkip)) { skip_stack.back() = 1; continue; }
+            if (skipping) continue;
+            if (word == "u" && has_num) {
+                append_cp(plain, static_cast<char32_t>(num < 0 ? num + 65536 : num));
+                uc_skip = 1;
+            } else if (word == "par" || word == "line" || word == "tab" || word == "cell" || word == "row" || word == "sect") {
+                plain.push_back(' ');
+            }
+            continue;
+        }
+        if (skipping) continue;
+        if (c == '\r' || c == '\n') continue;
+        if (uc_skip > 0) { --uc_skip; continue; }
+        plain.push_back(c);
+    }
+    fold_append(plain, out, max_out);
+}
+
+void pdfinfo_meta_append(std::string_view s, std::string& out, size_t max_out) {
+    size_t pos = 0;
+    while (pos < s.size()) {
+        size_t nl = s.find('\n', pos);
+        if (nl == std::string_view::npos) nl = s.size();
+        std::string_view line = s.substr(pos, nl - pos);
+        pos = nl + 1;
+        for (std::string_view key : {"Title:", "Subject:", "Keywords:"}) {
+            if (!line.starts_with(key)) continue;
+            std::string_view v = line.substr(key.size());
+            while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.remove_prefix(1);
+            while (!v.empty() && (v.back() == '\r' || v.back() == ' ')) v.remove_suffix(1);
+            if (v.empty() || v == "(unspecified)" || v == "untitled") continue;
+            fold_append(v, out, max_out);
+            fold_append(" ", out, max_out);
+        }
+    }
+}
+
+FileKind sniff_kind(std::string_view h) {
+    auto at = [&](size_t off, std::string_view sig) { return h.size() >= off + sig.size() && h.substr(off, sig.size()) == sig; };
+    using namespace std::string_view_literals;
+    if (at(0, "%PDF-")) return FileKind::Pdf;
+    if (at(0, "PK\x03\x04"sv) || at(0, "PK\x05\x06"sv)) return FileKind::Zip;
+    if (at(0, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"sv)) return FileKind::Ole2;
+    if (at(0, "{\\rtf")) return FileKind::Rtf;
+    if (at(0, "MZ")) return FileKind::Exe;
+    if (at(0, "\x89PNG\r\n\x1A\n"sv)) return FileKind::Png;
+    if (at(0, "\xFF\xD8\xFF"sv)) return FileKind::Jpeg;
+    if (at(0, "GIF87a") || at(0, "GIF89a")) return FileKind::Gif;
+    if (at(0, "RIFF") && at(8, "WEBP")) return FileKind::Webp;
+    if (at(0, "RIFF")) return FileKind::Riff;
+    if (at(0, "BM")) return FileKind::Bmp;
+    if (at(0, "Rar!\x1A\x07"sv)) return FileKind::Rar;
+    if (at(0, "7z\xBC\xAF\x27\x1C"sv)) return FileKind::SevenZip;
+    if (at(0, "\x1F\x8B"sv)) return FileKind::Gzip;
+    if (at(4, "ftyp")) return FileKind::IsoMedia;
+    if (at(0, "\x1A\x45\xDF\xA3"sv)) return FileKind::Matroska;
+    if (at(0, "ID3")) return FileKind::Mp3;
+    if (h.size() >= 2 && static_cast<unsigned char>(h[0]) == 0xFF && (static_cast<unsigned char>(h[1]) & 0xE0) == 0xE0)
+        return FileKind::Mp3;
+    if (at(0, "fLaC")) return FileKind::Flac;
+    if (at(0, "OggS")) return FileKind::Ogg;
+    if (at(0, "L\0\0\0\x01\x14\x02\0"sv)) return FileKind::Lnk;
+    if (at(257, "ustar")) return FileKind::Tar;
+    return FileKind::Unknown;
+}
+
+FileKind file_kind(const fs::path& file) {
+    std::string head;
+    if (!read_prefix(file, 512, head)) return FileKind::Unknown;
+    return sniff_kind(head);
+}
+
+const char* kind_name(FileKind k) {
+    switch (k) {
+        case FileKind::Unknown: return "unknown";
+        case FileKind::Pdf: return "pdf";
+        case FileKind::Zip: return "zip";
+        case FileKind::Ole2: return "ole2";
+        case FileKind::Rtf: return "rtf";
+        case FileKind::Exe: return "exe";
+        case FileKind::Png: return "png";
+        case FileKind::Jpeg: return "jpeg";
+        case FileKind::Gif: return "gif";
+        case FileKind::Webp: return "webp";
+        case FileKind::Bmp: return "bmp";
+        case FileKind::Rar: return "rar";
+        case FileKind::SevenZip: return "7z";
+        case FileKind::Gzip: return "gzip";
+        case FileKind::Tar: return "tar";
+        case FileKind::IsoMedia: return "iso-media";
+        case FileKind::Matroska: return "matroska";
+        case FileKind::Riff: return "riff";
+        case FileKind::Mp3: return "mp3";
+        case FileKind::Flac: return "flac";
+        case FileKind::Ogg: return "ogg";
+        case FileKind::Lnk: return "lnk";
+    }
+    return "?";
+}
+
+bool kind_agrees(std::string_view e, FileKind k) {
+    using K = FileKind;
+    auto any = [&](std::initializer_list<K> ks) { return std::find(ks.begin(), ks.end(), k) != ks.end(); };
+    if (e == ".pdf") return k == K::Pdf;
+    if (in_list(e, {".zip", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".jar", ".apk"})) return k == K::Zip;
+    if (e == ".doc") return any({K::Ole2, K::Rtf});
+    if (in_list(e, {".xls", ".ppt", ".msi"})) return k == K::Ole2;
+    if (e == ".rtf") return k == K::Rtf;
+    if (in_list(e, {".exe", ".dll"})) return k == K::Exe;
+    if (e == ".png") return k == K::Png;
+    if (e == ".jpg" || e == ".jpeg") return k == K::Jpeg;
+    if (e == ".gif") return k == K::Gif;
+    if (e == ".webp") return k == K::Webp;
+    if (e == ".bmp") return k == K::Bmp;
+    if (e == ".rar") return k == K::Rar;
+    if (e == ".7z") return k == K::SevenZip;
+    if (in_list(e, {".gz", ".tgz"})) return k == K::Gzip;
+    if (e == ".tar") return k == K::Tar;
+    if (in_list(e, {".mp4", ".m4v", ".mov", ".m4a", ".heic", ".heif", ".3gp"})) return k == K::IsoMedia;
+    if (in_list(e, {".mkv", ".webm"})) return k == K::Matroska;
+    if (in_list(e, {".avi", ".wav"})) return k == K::Riff;
+    if (e == ".mp3") return k == K::Mp3;
+    if (e == ".flac") return k == K::Flac;
+    if (in_list(e, {".ogg", ".opus"})) return k == K::Ogg;
+    if (e == ".lnk") return k == K::Lnk;
+    return true;
+}
+
 Extracted extract_text(const fs::path& file, std::string_view ext, const ExtractOptions& opt) {
     Extracted r;
     if (ext == ".pdf") return extract_pdf(file, opt);
     const bool plain = is_plain_ext(ext), zip = is_zip_ext(ext), legacy = is_legacy_office(ext);
-    if (!plain && !zip && !legacy) return r;  // Unsupported
+    const bool rtf = ext == ".rtf";
+    if (!plain && !zip && !legacy && !rtf) return r;  // Unsupported
 
     std::error_code ec;
     const uint64_t size = fs::file_size(file, ec);
@@ -356,7 +570,7 @@ Extracted extract_text(const fs::path& file, std::string_view ext, const Extract
 
     r.text.reserve(opt.max_text);
     if (zip) {
-        if (!zip_file_text_append(file, size, r.text, opt.max_text, ext != ".zip")) {
+        if (!zip_file_text_append(file, size, r.text, opt.max_text, ext != ".zip", opt.meta ? &r.meta : nullptr)) {
             r.status = ExtractStatus::Failed;
             return r;
         }
@@ -366,7 +580,8 @@ Extracted extract_text(const fs::path& file, std::string_view ext, const Extract
             r.status = ExtractStatus::Failed;
             return r;
         }
-        if (plain) fold_append(bytes, r.text, opt.max_text);
+        if (rtf) rtf_text_append(bytes, r.text, opt.max_text);
+        else if (plain) fold_append(bytes, r.text, opt.max_text);
         else binary_strings_append(bytes, r.text, opt.max_text);
     }
     r.status = ExtractStatus::Ok;

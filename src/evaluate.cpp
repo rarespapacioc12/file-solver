@@ -28,8 +28,10 @@ bool skipped_ext(std::wstring_view e) {
                   L".lock", L".cache", L".suo", L".user", L".log"});
 }
 
+}  // namespace
+
 // Version control, IDE state, build trees and vendored dependencies or tools.
-bool skipped_dir(const std::wstring& name) {
+bool is_skipped_dir(const std::wstring& name) {
     if (name.empty() || name[0] == L'.') return true;
     const std::wstring n = lower(name);
     return n.starts_with(L"cmake-build") ||
@@ -37,6 +39,8 @@ bool skipped_dir(const std::wstring& name) {
                   L"third_party", L"__pycache__", L"venv", L"env", L"dist", L"target", L"x64", L"debug",
                   L"release", L"jdk", L"jre", L"sqldeveloper"});
 }
+
+namespace {
 
 int priority(std::wstring_view e) {
     if (in(e, {L".pdf", L".doc", L".docx", L".ppt", L".pptx", L".odt", L".odp", L".rtf", L".md", L".tex",
@@ -81,7 +85,7 @@ std::vector<fs::path> eval_candidates(const fs::path& dir, const EvalLimits& lim
         std::error_code e2;
         const fs::directory_entry& de = *it;
         if (de.is_directory(e2)) {
-            if (skipped_dir(de.path().filename().wstring())) it.disable_recursion_pending();
+            if (is_skipped_dir(de.path().filename().wstring())) it.disable_recursion_pending();
             continue;
         }
         if (!de.is_regular_file(e2)) continue;
@@ -99,6 +103,54 @@ std::vector<fs::path> eval_candidates(const fs::path& dir, const EvalLimits& lim
     out.reserve(cands.size());
     for (Cand& c : cands) out.push_back(std::move(c.path));
     return out;
+}
+
+SemanticEval evaluate_semantic(const Config& cfg, const std::vector<EvalDoc>& docs) {
+    SemanticIndex idx;
+    for (int c = 0; c < static_cast<int>(cfg.subjects.size()); ++c) {
+        const Subject& s = cfg.subjects[c];
+        SubjectProfile p;
+        p.label = s.code;
+        p.rel = s.dest;
+        p.config_subject = c;
+        p.decoy = s.keep;
+        const int pi = idx.add_profile(std::move(p));
+        std::string kw;
+        for (const Keyword& k : s.keywords)
+            if (!k.name_only)
+                for (int r = 0; r < std::min(k.weight, 6); ++r) kw += k.pattern + " . ";
+        idx.add_example(pi, term_vector(kw, 96), 1);
+    }
+    std::vector<int> slot(docs.size(), -1);  // index of each doc inside its profile
+    for (size_t i = 0; i < docs.size(); ++i) {
+        if (docs[i].truth < 0 || docs[i].vec.empty()) continue;
+        slot[i] = static_cast<int>(idx.profiles()[docs[i].truth].docs.size());
+        idx.add_example(docs[i].truth, docs[i].vec, 0);
+    }
+    idx.finalize();
+    SemanticEval r;
+    for (size_t i = 0; i < docs.size(); ++i) {
+        const EvalDoc& e = docs[i];
+        if (e.truth < 0) continue;
+        ++r.files;
+        const bool kw_undecided = e.d.subject < 0 || cfg.subjects[e.d.subject].keep;
+        if (kw_undecided) ++r.keyword_undecided;
+        const SemanticVerdict v = judge(idx, cfg, e.vec, e.name, e.d, {e.truth, slot[i]});
+        if (v.tier == SemanticVerdict::Tier::None) { ++r.none; continue; }
+        if (v.tier == SemanticVerdict::Tier::Ambiguous) {
+            ++r.ambiguous;
+            for (const Candidate& c : v.top)
+                if (c.profile == e.truth) { ++r.ambiguous_has_truth; break; }
+            continue;
+        }
+        ++r.propose;
+        const bool ok = v.profile == e.truth;
+        if (ok) ++r.propose_correct;
+        else r.wrong.push_back(e.file + ": proposed " + idx.profiles()[v.profile].label + " (truth " +
+                               cfg.subjects[e.truth].code + ")");
+        if (kw_undecided) (ok ? r.rescued : r.rescued_wrong) += 1;
+    }
+    return r;
 }
 
 }  // namespace fsolve

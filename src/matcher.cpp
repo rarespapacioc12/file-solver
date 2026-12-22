@@ -3,10 +3,10 @@
 
 namespace fsolve {
 
-int Matcher::add(std::string_view pattern, bool prefix) {
+int Matcher::add(std::string_view pattern, bool prefix, bool suffix) {
     if (pattern.empty()) throw std::invalid_argument("empty pattern");
     raw_.emplace_back(pattern);
-    pats_.push_back({static_cast<uint32_t>(pattern.size()), is_word(pattern.front()),
+    pats_.push_back({static_cast<uint32_t>(pattern.size()), !suffix && is_word(pattern.front()),
                      !prefix && is_word(pattern.back())});
     return static_cast<int>(pats_.size()) - 1;
 }

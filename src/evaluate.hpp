@@ -1,6 +1,7 @@
 #pragma once
 #include "classifier.hpp"
 #include "config.hpp"
+#include "semantic.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -45,6 +46,31 @@ struct EvalLimits {
 // Files of one subject folder worth classifying: no binaries, build outputs, VCS
 // or vendored dependency folders; documents first, then sources, then the rest
 // (path order inside each group), at most `max_files`.
+// Folders never worth reading: hidden/dot folders, VCS, IDE state, build trees, vendored deps.
+bool is_skipped_dir(const std::wstring& name);
+
 std::vector<std::filesystem::path> eval_candidates(const std::filesystem::path& dir, const EvalLimits& lim);
+
+// Semantic stage measured on hand-sorted folders, leave-one-out (each file is
+// judged by profiles built from the OTHER files), so it is never graded on
+// documents it learned from. The interesting part is "rescued": files the
+// keyword rules left in Downloads that the semantic stage would propose.
+struct EvalDoc {
+    int truth = -1;      // Config::subjects index
+    TermVec vec;         // term_vector of meta + name + text (empty = no text)
+    Decision d;          // the keyword decision for it
+    std::string name;    // folded stem
+    std::string file;    // for the report
+};
+struct SemanticEval {
+    int files = 0;
+    int propose = 0, propose_correct = 0;  // proposals and how many named the true subject
+    int ambiguous = 0, ambiguous_has_truth = 0;  // "needs review", and how often the truth was among the candidates
+    int none = 0;                          // abstained
+    int rescued = 0, rescued_wrong = 0;    // keyword-undecided files proposed correctly / wrongly
+    int keyword_undecided = 0;
+    std::vector<std::string> wrong;        // "file: proposed X (truth Y)"
+};
+SemanticEval evaluate_semantic(const Config& cfg, const std::vector<EvalDoc>& docs);
 
 }  // namespace fsolve

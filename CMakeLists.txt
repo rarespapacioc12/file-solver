@@ -22,6 +22,15 @@ set(FSOLVE_SOURCES
   src/matcher.cpp
   src/config.cpp
   src/classifier.cpp
+  src/categorize.cpp
+  src/academic.cpp
+  src/semantic.cpp
+  src/tsv.cpp
+  src/journal.cpp
+  src/review.cpp
+  src/json.cpp
+  src/ai.cpp
+  src/commands.cpp
   src/process.cpp
   src/extract.cpp
   src/mover.cpp
@@ -38,6 +47,13 @@ set(FSOLVE_TESTS
   tests/test_matcher.cpp
   tests/test_config.cpp
   tests/test_classifier.cpp
+  tests/test_categorize.cpp
+  tests/test_academic.cpp
+  tests/test_semantic.cpp
+  tests/test_records.cpp
+  tests/test_ai.cpp
+  tests/test_pipeline.cpp
+  tests/test_commands.cpp
   tests/test_golden.cpp
   tests/test_process.cpp
   tests/test_extract.cpp
@@ -52,13 +68,13 @@ set(FSOLVE_TESTS
 add_library(fsolve_core STATIC ${FSOLVE_SOURCES})
 target_include_directories(fsolve_core PUBLIC src)
 target_compile_options(fsolve_core PRIVATE -Wall -Wextra)
-target_link_libraries(fsolve_core PUBLIC miniz shell32 ole32 advapi32 uuid)
+target_link_libraries(fsolve_core PUBLIC miniz shell32 ole32 advapi32 uuid winhttp)
 
 enable_testing()
 add_executable(filesolver_tests ${FSOLVE_TESTS})
 target_include_directories(filesolver_tests PRIVATE tests)
 target_compile_definitions(filesolver_tests PRIVATE FSOLVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-target_link_libraries(filesolver_tests PRIVATE fsolve_core)
+target_link_libraries(filesolver_tests PRIVATE fsolve_core ws2_32)
 add_test(NAME unit COMMAND filesolver_tests)
 # Console tool: --once, --dry-run, --install, --uninstall
 add_executable(filesolver src/main.cpp)

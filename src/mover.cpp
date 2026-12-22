@@ -14,11 +14,15 @@ fs::path candidate_name(const fs::path& filename, int attempt) {
 }
 
 fs::path move_into(const fs::path& src, const fs::path& dir, std::error_code& ec) {
+    return move_into_named(src, dir, src.filename(), ec);
+}
+
+fs::path move_into_named(const fs::path& src, const fs::path& dir, const fs::path& name, std::error_code& ec) {
     ec.clear();
     fs::create_directories(dir, ec);
     if (ec) return {};
     for (int attempt = 0; attempt < 1000; ++attempt) {
-        const fs::path dst = dir / candidate_name(src.filename(), attempt);
+        const fs::path dst = dir / candidate_name(name, attempt);
         // Same volume (Downloads and the uni folder) -> instant rename. No
         // MOVEFILE_COPY_ALLOWED: a cross-volume copy could leave the source
         // behind and cause repeated duplicate copies; instead it fails with

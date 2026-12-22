@@ -13,11 +13,13 @@ namespace fsolve {
 //
 // A match only counts at word edges: an alphanumeric first/last pattern char
 // must not touch [a-z0-9] in the text. A prefix pattern ("graf" added with
-// prefix=true) skips the right-edge check, so it also matches "grafuri".
+// prefix=true) skips the right-edge check, so it also matches "grafuri"; a
+// suffix pattern ("setup" added with suffix=true) skips the left-edge check, so
+// it also matches "chromesetup".
 // Call build() once after all add() calls and before scan().
 class Matcher {
 public:
-    int add(std::string_view pattern, bool prefix);
+    int add(std::string_view pattern, bool prefix, bool suffix = false);
     void build();
     int size() const { return static_cast<int>(pats_.size()); }
 
