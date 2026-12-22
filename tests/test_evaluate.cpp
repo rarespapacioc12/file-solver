@@ -101,3 +101,36 @@ TEST(evaluate_semantic_leave_one_out_counts) {
     CHECK_EQ(r.keyword_undecided, 7);                // no keyword winner in any of them
     CHECK_EQ(r.rescued + r.rescued_wrong, r.propose);
 }
+
+TEST(eval_cache_round_trips_a_decision_and_respects_its_fingerprint) {
+    tst::TempDir t("evalcache");
+    const fs::path file = t.path / "eval-cache.tsv";
+    EvalCacheEntry e;
+    e.failed = false;
+    e.vec = term_vector("grafuri algoritmi parcurgere arbori grafuri");
+    e.d = decided(2, {0, 7, 31});
+    e.d.best = 31;
+    e.d.second = 7;
+    e.d.anchored = {false, false, true};
+    e.d.no_anchor = 1;
+    {
+        EvalCache c(file, 111);
+        c.put("C:\\x\\a b.pdf", 500, 99, e);
+        CHECK(c.save());
+    }
+    EvalCache same(file, 111);
+    const EvalCacheEntry* hit = same.find("C:\\x\\a b.pdf", 500, 99);
+    CHECK(hit != nullptr);
+    if (hit) {
+        CHECK_EQ(hit->d.subject, 2);
+        CHECK_EQ(hit->d.best, 31);
+        CHECK_EQ(hit->d.no_anchor, 1);
+        CHECK_EQ(hit->d.scores.size(), size_t(3));
+        CHECK_EQ(hit->d.scores[2], 31);
+        CHECK(hit->d.anchored.size() == 3 && hit->d.anchored[2] && !hit->d.anchored[0]);
+        CHECK_EQ(hit->vec.size(), e.vec.size());
+    }
+    CHECK(same.find("C:\\x\\a b.pdf", 501, 99) == nullptr);      // the file grew
+    CHECK(same.find("C:\\x\\a b.pdf", 500, 100) == nullptr);     // the file was touched
+    CHECK(EvalCache(file, 222).find("C:\\x\\a b.pdf", 500, 99) == nullptr);  // config/version changed
+}

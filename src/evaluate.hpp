@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace fsolve {
@@ -72,5 +73,29 @@ struct SemanticEval {
     std::vector<std::string> wrong;        // "file: proposed X (truth Y)"
 };
 SemanticEval evaluate_semantic(const Config& cfg, const std::vector<EvalDoc>& docs);
+
+// What --evaluate needs per file, so a rerun only reads files that changed. Keyed by
+// path + size + mtime and a fingerprint of everything that shapes the result (config
+// text, extractor and semantic versions): change a keyword and the entries are
+// recomputed, tune the ranking and they are reused.
+struct EvalCacheEntry {
+    bool failed = false;  // extraction failed (counted as undecided)
+    TermVec vec;          // empty = no usable text
+    Decision d;
+};
+class EvalCache {
+public:
+    EvalCache(std::filesystem::path file, uint64_t fingerprint);
+    const EvalCacheEntry* find(const std::string& key, uint64_t size, uint64_t mtime) const;
+    void put(const std::string& key, uint64_t size, uint64_t mtime, EvalCacheEntry e);
+    bool save() const;  // keeps only the entries used in this run
+    size_t hits = 0, misses = 0;
+
+private:
+    struct Slot { uint64_t size = 0, mtime = 0; EvalCacheEntry e; mutable bool used = false; };
+    std::filesystem::path file_;
+    uint64_t fp_;
+    std::unordered_map<std::string, Slot> slots_;
+};
 
 }  // namespace fsolve

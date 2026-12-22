@@ -212,7 +212,7 @@ std::string score_list(const Config& cfg, const std::vector<int>& scores) {
 
 // Classify every file of the hand-sorted subject folders under `dir` (read-only:
 // no move, no cache) and report how often the classifier agrees with the user.
-int evaluate_dir(const Config& cfg, const fs::path& dir) {
+int evaluate_dir(const Config& cfg, const fs::path& dir, const fs::path& cache_file, uint64_t fingerprint) {
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) {
         std::fprintf(stderr, "not a folder: %s\n", path_utf8(dir).c_str());
@@ -221,6 +221,7 @@ int evaluate_dir(const Config& cfg, const fs::path& dir) {
     const ExtractOptions xopt = extract_options(cfg, cfg.semantic);
     std::vector<EvalDoc> docs;
     int failed = 0;
+    EvalCache cache(cache_file, fingerprint);
     const Classifier clf(cfg);
     const EvalLimits lim;
     std::vector<SubjectEval> results(cfg.subjects.size());
@@ -230,15 +231,30 @@ int evaluate_dir(const Config& cfg, const fs::path& dir) {
         const fs::path folder = dir / sub.dest;
         for (const fs::path& file : eval_candidates(folder, lim)) {
             const std::string ext = lower_ext(file);
-            const Extracted ex = extract_text(file, ext, xopt);
-            if (ex.status == ExtractStatus::Failed) ++failed;
             const std::string stem = fold(path_utf8(file.stem()));
-            const Decision d = clf.classify(stem, ext, ex.text);
+            std::error_code fe;
+            const uint64_t fsize = fs::file_size(file, fe);
+            const uint64_t fmtime = static_cast<uint64_t>(fs::last_write_time(file, fe).time_since_epoch().count());
+            const std::string ckey = path_utf8(file);
+            EvalCacheEntry entry;
+            if (const EvalCacheEntry* hit = fe ? nullptr : cache.find(ckey, fsize, fmtime)) {
+                entry = *hit;
+                ++cache.hits;
+            } else {
+                const Extracted ex = extract_text(file, ext, xopt);
+                entry.failed = ex.status == ExtractStatus::Failed;
+                entry.d = clf.classify(stem, ext, ex.text);
+                entry.vec = term_vector(ex.text, 8).size() < 3 ? TermVec{} : term_vector(ex.meta + " " + stem + " " + ex.text);
+                ++cache.misses;
+                if (!fe) cache.put(ckey, fsize, fmtime, entry);
+            }
+            if (entry.failed) ++failed;
+            const Decision& d = entry.d;
             tally(cfg, s, d, path_utf8(file.lexically_relative(folder)), results[s]);
             if (cfg.semantic) {
                 EvalDoc e;
                 e.truth = s;
-                e.vec = term_vector(ex.text, 8).size() < 3 ? TermVec{} : term_vector(ex.meta + " " + stem + " " + ex.text);
+                e.vec = entry.vec;
                 e.d = d;
                 e.name = stem;
                 e.file = sub.code + "/" + path_utf8(file.lexically_relative(folder));
@@ -253,6 +269,8 @@ int evaluate_dir(const Config& cfg, const fs::path& dir) {
                         score_list(cfg, w.scores).c_str());
         std::fflush(stdout);
     }
+    cache.save();
+    if (cache.hits) std::printf("(%zu of %zu files came from the evaluation cache)\n", cache.hits, cache.hits + cache.misses);
     const EvalTotals t = totals(results);
     char precision[16] = "n/a";
     if (t.moved() > 0) std::snprintf(precision, sizeof precision, "%.1f%%", 100.0 * t.precision());
@@ -357,7 +375,13 @@ int main() {
         try {
             switch (mode) {
                 case Mode::Explain: return explain_file(ctx, args.explain);
-                case Mode::Evaluate: return evaluate_dir(ctx.cfg, args.evaluate);
+                case Mode::Evaluate: {
+                    const std::string cfg_text = read_text_file(cfg_path);
+                    uint64_t fp = fnv1a(cfg_text.data(), cfg_text.size());
+                    const int versions[] = {kExtractorVersion, kSemanticVersion};
+                    fp = fnv1a(versions, sizeof versions, fp);
+                    return evaluate_dir(ctx.cfg, args.evaluate, data / L"eval-cache.tsv", fp);
+                }
                 case Mode::Scan: return cmd_scan(ctx);
                 case Mode::Review: return cmd_review(ctx);
                 case Mode::Accept: return cmd_accept(ctx, w(args.accept), w(args.to), w(args.reason));

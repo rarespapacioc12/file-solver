@@ -1,5 +1,6 @@
 #include "evaluate.hpp"
 #include "extract.hpp"
+#include "tsv.hpp"
 #include <algorithm>
 #include <array>
 #include <cwctype>
@@ -103,6 +104,77 @@ std::vector<fs::path> eval_candidates(const fs::path& dir, const EvalLimits& lim
     out.reserve(cands.size());
     for (Cand& c : cands) out.push_back(std::move(c.path));
     return out;
+}
+
+// ----------------------------------------------------------- EvalCache
+
+namespace {
+std::string join_ints(const std::vector<int>& v) {
+    std::string s;
+    for (size_t i = 0; i < v.size(); ++i) s += (i ? " " : "") + std::to_string(v[i]);
+    return s;
+}
+std::vector<int> split_ints(std::string_view s) {
+    std::vector<int> v;
+    size_t i = 0;
+    while (i < s.size()) {
+        size_t j = s.find(' ', i);
+        if (j == std::string_view::npos) j = s.size();
+        if (j > i) v.push_back(static_cast<int>(parse_i64(s.substr(i, j - i))));
+        i = j + 1;
+    }
+    return v;
+}
+}  // namespace
+
+EvalCache::EvalCache(fs::path file, uint64_t fingerprint) : file_(std::move(file)), fp_(fingerprint) {
+    if (file_.empty()) return;
+    for (const auto& r : tsv_read(file_)) {
+        if (r.size() != 13 || static_cast<uint64_t>(parse_i64(r[3])) != fp_) continue;
+        Slot s;
+        s.size = static_cast<uint64_t>(parse_i64(r[1]));
+        s.mtime = static_cast<uint64_t>(parse_i64(r[2]));
+        s.e.failed = r[4] == "1";
+        s.e.vec = decode_terms(r[5]);
+        s.e.d.subject = static_cast<int>(parse_i64(r[6], -1));
+        s.e.d.best = static_cast<int>(parse_i64(r[7]));
+        s.e.d.second = static_cast<int>(parse_i64(r[8]));
+        s.e.d.no_anchor = static_cast<int>(parse_i64(r[9], -1));
+        s.e.d.scores = split_ints(r[10]);
+        for (char c : r[11]) s.e.d.anchored.push_back(c == '1');
+        slots_[r[0]] = std::move(s);
+    }
+}
+
+const EvalCacheEntry* EvalCache::find(const std::string& key, uint64_t size, uint64_t mtime) const {
+    auto it = slots_.find(key);
+    if (it == slots_.end() || it->second.size != size || it->second.mtime != mtime) return nullptr;
+    it->second.used = true;
+    return &it->second.e;
+}
+
+void EvalCache::put(const std::string& key, uint64_t size, uint64_t mtime, EvalCacheEntry e) {
+    Slot s;
+    s.size = size;
+    s.mtime = mtime;
+    s.e = std::move(e);
+    s.used = true;
+    slots_[key] = std::move(s);
+}
+
+bool EvalCache::save() const {
+    if (file_.empty()) return true;
+    std::vector<std::vector<std::string>> rows;
+    for (const auto& [k, s] : slots_) {
+        if (!s.used) continue;
+        std::string anch;
+        for (bool b : s.e.d.anchored) anch.push_back(b ? '1' : '0');
+        rows.push_back({k, std::to_string(s.size), std::to_string(s.mtime), std::to_string(fp_), s.e.failed ? "1" : "0",
+                        encode_terms(s.e.vec), std::to_string(s.e.d.subject), std::to_string(s.e.d.best),
+                        std::to_string(s.e.d.second), std::to_string(s.e.d.no_anchor), join_ints(s.e.d.scores), anch, ""});
+    }
+    std::sort(rows.begin(), rows.end());
+    return tsv_rewrite(file_, rows);
 }
 
 SemanticEval evaluate_semantic(const Config& cfg, const std::vector<EvalDoc>& docs) {
