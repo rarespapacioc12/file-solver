@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FileSolver Console</title>
+<link rel="preload" href="fonts/ps2p-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/vt323-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9' shape-rendering='crispEdges'%3E%3Cpath fill='%23FFFF55' d='M0 1h3v1h6v7H0z'/%3E%3Cpath fill='%230000AA' d='M4 3h1v3h1v1H3V6h1z'/%3E%3C/svg%3E">
+</head>
+<body class="crt">
+<noscript>Consola are nevoie de JavaScript.</noscript>
+<a class="skip" href="#cmdline">Sari la linia de comandă</a>
+<div class="sr-only" id="sr" role="status" aria-live="polite" aria-atomic="true"></div>
+
+<header class="menubar">
+  <div class="brand">
+    <span class="brand-icon" data-icon="logo" aria-hidden="true"></span>
+    <span class="brand-name">FILE<span>SOLVER</span></span>
+  </div>
+  <div class="status" role="status" aria-live="polite">
+    <span class="pill" id="runState" data-state="idle">IDLE</span>
+    <span class="pill" id="watcherState" data-state="off" title="Background watcher (filesolverw.exe)">WATCHER ?</span>
+  </div>
+  <div class="menubar-right">
+    <button class="toggle" id="crtToggle" type="button" aria-pressed="true">CRT</button>
+    <span class="clock" id="clock" aria-hidden="true">00:00:00</span>
+  </div>
+</header>
+
+<div class="desk">
+  <nav class="win menu" aria-label="Comenzi">
+    <div class="win-title" aria-hidden="true">COMENZI</div>
+    <div id="menu" class="menu-list"></div>
+  </nav>
+
+  <main class="main" id="main">
+    <section class="win panel" aria-labelledby="panelTitle">
+      <div class="win-title" aria-hidden="true">COMANDA</div>
+      <div class="panel-top">
+        <span class="panel-icon" id="panelIcon" aria-hidden="true"></span>
+        <div>
+          <h1 class="panel-title" id="panelTitle">—</h1>
+          <p class="panel-desc" id="panelDesc"></p>
+        </div>
+        <span class="badge" id="panelBadge" hidden>SCHIMBA FISIERE</span>
+      </div>
+      <form id="form" class="form" autocomplete="off" novalidate></form>
+      <div class="panel-foot">
+        <code class="preview" id="preview" aria-label="Comanda care va rula"></code>
+        <div class="actions">
+          <button class="btn btn-primary" id="runBtn" type="submit" form="form">
+            <span data-icon="play" aria-hidden="true"></span> RULEAZA <kbd>F5</kbd>
+          </button>
+          <button class="btn btn-danger" id="stopBtn" type="button" disabled>
+            <span data-icon="stop" aria-hidden="true"></span> STOP <kbd>ESC</kbd>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="win term-win" aria-label="Terminal">
+      <div class="win-title">
+        <span class="march" id="march" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span id="termTitle">TERMINAL</span>
+        <span class="elapsed" id="elapsed"></span>
+      </div>
+      <div class="term-tools">
+        <div class="tally" id="tally" role="group" aria-label="Filtrează liniile după tip"></div>
+        <div class="tool-btns">
+          <button class="mini" type="button" id="followBtn" aria-pressed="true" title="Derulare automată">AUTO&#8595;</button>
+          <button class="mini" type="button" id="copyBtn">COPIAZA</button>
+          <button class="mini" type="button" id="clearBtn">STERGE</button>
+        </div>
+      </div>
+      <div class="term" id="term" role="log" tabindex="0" aria-label="Ieșirea programului" aria-live="off"></div>
+      <form class="prompt" id="promptForm" autocomplete="off">
+        <label for="cmdline" class="prompt-label">C:\FILESOLVER&gt;</label>
+        <input id="cmdline" class="prompt-input" spellcheck="false" placeholder='--explain "curs 3.pdf"   (↑ ↓ istoric, Tab completare)'>
+      </form>
+    </section>
+  </main>
+</div>
+
+<footer class="fkeys" id="fkeys" aria-label="Scurtături"></footer>
+
+<div class="scrim" id="confirm" hidden>
+  <div class="win dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
+    <div class="win-title" aria-hidden="true">ATENTIE</div>
+    <div class="dialog-body">
+      <span class="dialog-icon" data-icon="warn" aria-hidden="true"></span>
+      <div>
+        <p class="dialog-title" id="confirmTitle">Comanda mută fișiere</p>
+        <p id="confirmBody"></p>
+        <code class="preview" id="confirmCmd"></code>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <button class="btn btn-primary" id="confirmYes" type="button">DA, RULEAZA</button>
+      <button class="btn" id="confirmNo" type="button">ANULEAZA</button>
+    </div>
+  </div>
+</div>
+
+<div class="scrim" id="help" hidden>
+  <div class="win dialog help" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+    <div class="win-title" id="helpTitle">AJUTOR</div>
+    <div class="help-body">
+      <table>
+        <tr><th>F1</th><td>ajutorul ăsta</td></tr>
+        <tr><th>F2</th><td>previzualizare (dry-run): ce s-ar muta, fără să mute nimic</td></tr>
+        <tr><th>F3</th><td>scanează arborele facultății</td></tr>
+        <tr><th>F4</th><td>coada de review</td></tr>
+        <tr><th>F5 / Ctrl+Enter</th><td>rulează comanda selectată</td></tr>
+        <tr><th>F6</th><td>jurnalul live al watcher-ului</td></tr>
+        <tr><th>F7</th><td>istoricul mutărilor</td></tr>
+        <tr><th>Esc</th><td>oprește comanda / închide fereastra</td></tr>
+        <tr><th>Ctrl+L</th><td>golește terminalul</td></tr>
+        <tr><th>↑ ↓ în meniu</th><td>alege o comandă</td></tr>
+      </table>
+      <p>Poți scrie și direct în linia de comandă de jos, exact ca în terminal:
+        <code>--accept 1a2b3c4d --to AF</code>. În rezultatele de la <b>review</b>, <b>jurnal</b> și <b>corecturi</b>
+        apar butoane lângă fiecare ID, ca să nu mai copiezi ID-uri de mână.</p>
+      <p>Comenzile care mută fișiere cer confirmare. Tot ce se mută rămâne în jurnal și se poate anula.</p>
+    </div>
+    <div class="dialog-actions"><button class="btn" id="helpClose" type="button">INCHIDE</button></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
