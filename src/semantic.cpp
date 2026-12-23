@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cwctype>
 #include <cstdio>
 #include <unordered_set>
@@ -61,7 +62,61 @@ std::wstring lower_key(const fs::path& p) {
     return w;
 }
 
+// Experiment knobs, read once. They exist to calibrate the ranking against --evaluate without
+// recompiling; the defaults are the shipped behaviour.
+double knob(const char* name, double fallback) {
+    const char* v = std::getenv(name);
+    return v && *v ? std::atof(v) : fallback;
+}
+
+const std::unordered_set<std::string_view>& generic_names() {
+    // Names that say nothing about a subject: they come from cameras, phones, browsers and editors.
+    static const std::unordered_set<std::string_view> s = {
+        "scan", "scanat", "scanner", "img", "image", "imagine", "photo", "poza", "pic", "screenshot", "captura",
+        "document", "doc", "untitled", "new", "nou", "download", "copy", "copie", "file", "fisier", "whatsapp",
+        "main", "index", "test", "temp", "tmp", "output", "input", "data", "readme", "notes", "notite", "draft",
+        "final", "backup", "old", "video", "audio", "recording", "inregistrare", "page", "pagina", "report",
+        "raport", "form", "formular", "cerere", "cv", "invoice", "factura", "bilet", "ticket", "setup",
+    };
+    return s;
+}
+
 }  // namespace
+
+std::string name_template(std::string_view s) {
+    std::vector<std::string> toks;
+    bool real_word = false;
+    size_t i = 0;
+    while (i < s.size()) {
+        if (!Matcher::is_word(s[i])) { ++i; continue; }
+        size_t j = i;
+        while (j < s.size() && Matcher::is_word(s[j])) ++j;
+        std::string w;  // digit runs become '#'
+        for (size_t k = i; k < j;) {
+            if (s[k] >= '0' && s[k] <= '9') {
+                while (k < j && s[k] >= '0' && s[k] <= '9') ++k;
+                w.push_back('#');
+            } else {
+                w.push_back(s[k++]);
+            }
+        }
+        i = j;
+        if (w == "#") {
+            if (!toks.empty() && toks.back() != "#") toks.push_back(w);  // "2025-2026" and "(2)" collapse
+            continue;
+        }
+        const bool pure = w.find('#') == std::string::npos;
+        if (pure && w.size() < 2) continue;
+        if (pure && w.size() >= 3) {
+            if (generic_names().count(w)) continue;
+            real_word = true;
+        }
+        toks.push_back(std::move(w));
+    }
+    std::string out;
+    for (const std::string& t : toks) out += (out.empty() ? "" : " ") + t;
+    return real_word && out.size() >= 5 ? out : std::string{};
+}
 
 TermVec term_vector(std::string_view text, size_t max_terms) {
     std::unordered_map<std::string, float> tf;
@@ -163,10 +218,11 @@ int SemanticIndex::add_profile(SubjectProfile p) {
     return static_cast<int>(profiles_.size()) - 1;
 }
 
-void SemanticIndex::add_example(int profile, TermVec v, int kind) {
+void SemanticIndex::add_example(int profile, TermVec v, int kind, std::string name) {
     if (profile < 0 || profile >= static_cast<int>(profiles_.size()) || v.empty()) return;
     profiles_[profile].docs.push_back(std::move(v));
     profiles_[profile].doc_kind.push_back(kind);
+    profiles_[profile].doc_names.push_back(std::move(name));
 }
 
 void SemanticIndex::build(const Config& cfg, const AcademicTree& tree, DocCache& cache, const ExtractOptions& xopt,
@@ -241,7 +297,7 @@ void SemanticIndex::build(const Config& cfg, const AcademicTree& tree, DocCache&
                 cache.put(key, size, mtime, v);
                 ++cache.misses;
             }
-            add_example(pi, std::move(v), 0);
+            add_example(pi, std::move(v), 0, fold(path_utf8(file.stem())));
         }
     }
     finalize();
@@ -262,8 +318,23 @@ void SemanticIndex::finalize() {
     idf_.clear();
     for (const auto& [t, c] : df) idf_[t] = static_cast<float>(std::log(1.0 + double(n) / c));
     uint64_t h = fnv1a("profiles", 8);
+    shapes_.clear();
+    for (int pi = 0; pi < static_cast<int>(profiles_.size()); ++pi) {
+        SubjectProfile& p = profiles_[pi];
+        p.wdocs.clear();
+        for (size_t j = 0; j < p.docs.size(); ++j) {
+            p.wdocs.push_back(weighted(p.docs[j]));
+            if (p.doc_kind[j] != 0 || p.decoy) continue;
+            const std::string t = name_template(p.doc_names[j]);
+            if (t.empty()) continue;
+            auto& v = shapes_[t];
+            auto it = std::find_if(v.begin(), v.end(), [&](const auto& e) { return e.first == pi; });
+            if (it == v.end()) v.push_back({pi, 1});
+            else ++it->second;
+        }
+    }
     for (SubjectProfile& p : profiles_) {
-        p.centroid = centroid_of(p, -1);
+        p.centroid = centroid_of(p, nullptr);
         h = fnv1a(p.label.data(), p.label.size(), h);
         const std::string enc = encode_terms(p.centroid);
         h = fnv1a(enc.data(), enc.size(), h);
@@ -281,10 +352,10 @@ TermVec SemanticIndex::weighted(const TermVec& v) const {
     return normalized(m, 4096);
 }
 
-TermVec SemanticIndex::centroid_of(const SubjectProfile& p, int skip_doc) const {
+TermVec SemanticIndex::centroid_of(const SubjectProfile& p, const std::vector<char>* skip) const {
     std::unordered_map<std::string, float> m;
     for (size_t i = 0; i < p.docs.size(); ++i) {
-        if (static_cast<int>(i) == skip_doc) continue;
+        if (skip && i < skip->size() && (*skip)[i]) continue;
         // Config keywords and corrections are curated: they weigh like 3 documents.
         const float k = p.doc_kind[i] == 0 ? 1.0f : 3.0f;
         for (const auto& [t, w] : p.docs[i]) m[t] += k * w;
@@ -296,18 +367,65 @@ TermVec SemanticIndex::centroid_of(const SubjectProfile& p, int skip_doc) const 
     return normalized(m, 512);
 }
 
-std::vector<Candidate> SemanticIndex::rank(const TermVec& doc, size_t k, std::pair<int, int> exclude) const {
+std::vector<Candidate> SemanticIndex::rank(const TermVec& doc, size_t k, std::pair<int, int> exclude,
+                                           double dup_cap) const {
+    static const double w_knn = knob("FS_WK", 0.0);
+    static const size_t knn_k = static_cast<size_t>(knob("FS_K", 3));
     const TermVec q = weighted(doc);
     std::vector<Candidate> c;
     if (q.empty()) return c;
     for (int i = 0; i < static_cast<int>(profiles_.size()); ++i) {
-        const TermVec& cent = i == exclude.first ? centroid_of(profiles_[i], exclude.second) : profiles_[i].centroid;
-        const double s = cosine(q, cent);
+        const SubjectProfile& p = profiles_[i];
+        // Documents left out: the query itself (leave-one-out) and, in evaluation, its copies.
+        std::vector<char> skip;
+        std::vector<double> sims;
+        bool any_skip = false;
+        for (size_t j = 0; j < p.docs.size(); ++j) {
+            if (p.doc_kind[j] != 0) continue;
+            const bool self = i == exclude.first && static_cast<int>(j) == exclude.second;
+            const double sj = self ? 0.0 : cosine(q, p.wdocs[j]);
+            if (self || sj >= dup_cap) {
+                if (skip.empty()) skip.assign(p.docs.size(), 0);
+                skip[j] = 1;
+                any_skip = true;
+                continue;
+            }
+            sims.push_back(sj);
+        }
+        const double cent = cosine(q, any_skip ? centroid_of(p, &skip) : p.centroid);
+        double knn = 0;
+        if (w_knn > 0 && !sims.empty()) {
+            const size_t n = std::min(knn_k, sims.size());
+            std::partial_sort(sims.begin(), sims.begin() + static_cast<long>(n), sims.end(), std::greater<double>());
+            for (size_t j = 0; j < n; ++j) knn += sims[j];
+            knn /= static_cast<double>(n);
+        }
+        const double s = (1.0 - w_knn) * cent + w_knn * knn;
         if (s > 0) c.push_back({i, s});
     }
     std::sort(c.begin(), c.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
     if (c.size() > k) c.resize(k);
     return c;
+}
+
+NameHint SemanticIndex::name_hint(std::string_view folded_stem, std::pair<int, int> exclude) const {
+    NameHint h;
+    const std::string t = name_template(folded_stem);
+    if (t.empty()) return h;
+    auto it = shapes_.find(t);
+    if (it == shapes_.end()) return h;
+    std::string own;  // the left-out document does not vouch for itself
+    if (exclude.first >= 0 && exclude.second >= 0)
+        own = name_template(profiles_[exclude.first].doc_names[exclude.second]);
+    int total = 0;
+    for (const auto& [pi, n0] : it->second) {
+        const int n = n0 - (pi == exclude.first && own == t ? 1 : 0);
+        if (n <= 0) continue;
+        total += n;
+        if (n > h.count) { h.count = n; h.profile = pi; }
+    }
+    h.others = total - h.count;
+    return h;
 }
 
 int SemanticIndex::find_label(std::string_view label) const {
@@ -343,13 +461,33 @@ const char* tier_name(SemanticVerdict::Tier t) {
 }
 
 SemanticVerdict judge(const SemanticIndex& idx, const Config& cfg, const TermVec& doc, std::string_view name,
-                      const Decision& d, std::pair<int, int> exclude_doc) {
+                      const Decision& d, std::pair<int, int> exclude_doc, double dup_cap) {
+    static const double hint_bonus = knob("FS_HINT", 0.0);
     SemanticVerdict v;
+    v.hint = idx.name_hint(name, exclude_doc);
+    char buf[200];
     if (doc.empty()) {
+        // Nothing readable (a scan, a photo): only a clear series of same-named files can speak for it,
+        // and then only as a suggestion.
+        if (v.hint.strong() && v.hint.count >= 3 && !idx.profiles()[v.hint.profile].decoy) {
+            v.tier = SemanticVerdict::Tier::Propose;
+            v.profile = v.hint.profile;
+            v.confidence = 0.5;
+            std::snprintf(buf, sizeof buf, "no readable text, but the name follows the %d files of %s called alike",
+                          v.hint.count, idx.profiles()[v.profile].label.c_str());
+            v.reason = buf;
+            return v;
+        }
         v.reason = "no text to compare";
         return v;
     }
-    v.top = idx.rank(doc, 3, exclude_doc);
+    v.top = idx.rank(doc, 6, exclude_doc, dup_cap);
+    if (hint_bonus > 0 && v.hint.strong()) {
+        for (Candidate& c : v.top)
+            if (c.profile == v.hint.profile) c.score += std::min(hint_bonus, 0.5 * hint_bonus * v.hint.count);
+        std::sort(v.top.begin(), v.top.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
+    }
+    if (v.top.size() > 3) v.top.resize(3);
     if (v.top.empty()) {
         v.reason = "no subject shares vocabulary with it";
         return v;
@@ -360,7 +498,6 @@ SemanticVerdict judge(const SemanticIndex& idx, const Config& cfg, const TermVec
     v.profile = best.profile;
     v.score = best.score;
     v.second = v.top.size() > 1 ? v.top[1].score : 0.0;
-    char buf[160];
     if (bp.decoy) {
         std::snprintf(buf, sizeof buf, "closest to %s (an elective/decoy, %.2f): stays", bp.label.c_str(), v.score);
         v.reason = buf;
@@ -388,6 +525,7 @@ SemanticVerdict judge(const SemanticIndex& idx, const Config& cfg, const TermVec
             pos = name.find(lab, pos + 1);
         }
     }
+    if (v.hint.strong() && v.hint.profile == best.profile) name_agrees = true;
     const double margin = v.score - v.second;
     auto clamp01 = [](double x) { return x < 0 ? 0.0 : x > 1 ? 1.0 : x; };
     v.confidence = 0.5 * clamp01((v.score - cfg.semantic_min_similarity) / (1.0 - cfg.semantic_min_similarity)) +
@@ -402,6 +540,7 @@ SemanticVerdict judge(const SemanticIndex& idx, const Config& cfg, const TermVec
         return v;
     }
     v.tier = SemanticVerdict::Tier::Propose;
+    v.confident = v.confidence >= cfg.semantic_auto_confidence;
     std::snprintf(buf, sizeof buf, "similar to the %s documents (%.2f, next %s %.2f)%s%s", bp.label.c_str(), v.score,
                   v.top.size() > 1 ? sp.label.c_str() : "-", v.second, kw_agrees ? "; keyword scores agree" : "",
                   name_agrees ? "; name agrees" : "");

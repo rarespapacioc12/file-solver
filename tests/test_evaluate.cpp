@@ -130,6 +130,14 @@ TEST(eval_cache_round_trips_a_decision_and_respects_its_fingerprint) {
         CHECK(hit->d.anchored.size() == 3 && hit->d.anchored[2] && !hit->d.anchored[0]);
         CHECK_EQ(hit->vec.size(), e.vec.size());
     }
+    // MinGW's file clock counts from 2174, so real mtimes are negative as int64: they must survive the trip.
+    const uint64_t odd = static_cast<uint64_t>(-4667423319000000000ll);
+    {
+        EvalCache c(file, 333);
+        c.put("k", 10, odd, e);
+        CHECK(c.save());
+    }
+    CHECK(EvalCache(file, 333).find("k", 10, odd) != nullptr);
     CHECK(same.find("C:\\x\\a b.pdf", 501, 99) == nullptr);      // the file grew
     CHECK(same.find("C:\\x\\a b.pdf", 500, 100) == nullptr);     // the file was touched
     CHECK(EvalCache(file, 222).find("C:\\x\\a b.pdf", 500, 99) == nullptr);  // config/version changed

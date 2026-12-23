@@ -288,6 +288,12 @@ int evaluate_dir(const Config& cfg, const fs::path& dir, const fs::path& cache_f
         std::printf("  none      %4d  (abstained: %.1f%%)\n", r.none, pct(r.none, r.files));
         std::printf("  keyword-undecided files %d: rescued correctly %d, wrongly %d (they would be review proposals)\n",
                     r.keyword_undecided, r.rescued, r.rescued_wrong);
+        std::printf("  file-name shape pointed at one subject for %d files, rightly for %d\n", r.hint_strong, r.hint_correct);
+        std::printf("  by confidence (proposals at or above):\n");
+        for (const SemanticEval::Bucket& b : r.buckets)
+            std::printf("    >= %.2f  %4d proposals, %4d correct, %3d wrong  (precision %.1f%%, would move %.1f%% of all files)\n",
+                        b.min_confidence, b.proposals, b.correct, b.proposals - b.correct, pct(b.correct, b.proposals),
+                        pct(b.proposals, r.files));
         for (const std::string& w : r.wrong) std::printf("    WRONG %s\n", w.c_str());
     }
     return 0;

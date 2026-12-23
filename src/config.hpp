@@ -60,8 +60,10 @@ struct Config {
     bool semantic = false;
     double semantic_min_similarity = 0.20;  // best cosine needed for a proposal
     double semantic_min_margin = 0.05;      // best minus runner-up needed, else "ambiguous"
-    bool semantic_auto_move = false;        // move confident proposals without review (off: review first)
-    int semantic_docs_per_subject = 40;     // documents read per subject folder for its profile
+    bool semantic_auto_move = false;        // move EVERY proposal without review (off: review first)
+    bool semantic_auto_confident = false;   // move only proposals with confidence >= semantic_auto_confidence
+    double semantic_auto_confidence = 0.85;
+    int semantic_docs_per_subject = 150;    // documents read per subject folder for its profile
 
     // Optional LLM disambiguation of ambiguous semantic verdicts. Never moves a
     // file by itself: its answer is a review-queue proposal with a reason.

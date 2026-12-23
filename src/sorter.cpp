@@ -182,7 +182,7 @@ Outcome Sorter::handle(const fs::path& file) {
                 if (v.tier == SemanticVerdict::Tier::Propose) {
                     const SubjectProfile& p = idx.profiles()[v.profile];
                     const fs::path dir = checked_dest(p.rel);
-                    if (!dir.empty() && cfg_.semantic_auto_move) {
+                    if (!dir.empty() && (cfg_.semantic_auto_move || (cfg_.semantic_auto_confident && v.confident))) {
                         target = {dir, p.label, "semantic"};
                         log_line((dry_run_ ? "WOULD  " : "sem    ") + name + " -> " + p.label + "  " + v.reason);
                         if (dry_run_) return Outcome::Moved;

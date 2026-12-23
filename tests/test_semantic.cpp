@@ -165,3 +165,74 @@ TEST(semantic_leave_one_out_and_examples_shift_profiles) {
     CHECK(after > before);
     CHECK(idx.version() != v1);
 }
+
+TEST(name_template_keeps_the_shape_of_a_series_and_drops_generic_names) {
+    CHECK(!name_template("tema seminar_5 (2026)").empty());
+    CHECK_EQ(name_template("tema seminar_5 (2026)"), name_template("tema seminar_6"));
+    CHECK_EQ(name_template("curs11_poo_2025-2026"), name_template("curs10_poo_2025-2026"));
+    CHECK_EQ(name_template("lab 3 pb 2"), name_template("lab 7 pb 9"));
+    CHECK(name_template("curs 1") != name_template("lab 1"));
+    // Names from phones, cameras and editors say nothing about a subject.
+    CHECK(name_template("main").empty());
+    CHECK(name_template("scan 12").empty());
+    CHECK(name_template("img_2034").empty());
+    CHECK(name_template("whatsapp image 2026-03-29 at 13.28.29").empty());
+    CHECK(name_template("document (3)").empty());
+    CHECK(name_template("12345").empty());
+    CHECK(name_template("").empty());
+}
+
+namespace {
+SemanticIndex named_index() {
+    SemanticIndex idx;
+    SubjectProfile a, b;
+    a.label = "POO";
+    b.label = "SD";
+    const int pa = idx.add_profile(a), pb = idx.add_profile(b);
+    idx.add_example(pa, term_vector("clase obiecte mostenire"), 0, "curs poo 1");
+    idx.add_example(pa, term_vector("polimorfism virtuale abstracte"), 0, "curs poo 2");
+    idx.add_example(pa, term_vector("sabloane template stl"), 0, "lab 1");
+    idx.add_example(pb, term_vector("arbori heapuri liste"), 0, "lab 2");
+    idx.add_example(pb, term_vector("tabele dispersie stive"), 0, "tema structuri 1");
+    idx.finalize();
+    return idx;
+}
+}  // namespace
+
+TEST(name_hint_is_strong_only_for_a_series_that_one_subject_owns) {
+    const SemanticIndex idx = named_index();
+    const int poo = idx.find_label("POO");
+    NameHint h = idx.name_hint("curs poo 7");
+    CHECK(h.strong());
+    CHECK_EQ(h.profile, poo);
+    CHECK_EQ(h.count, 2);
+    // "lab" exists in both subjects: a number alone does not say where it goes.
+    h = idx.name_hint("lab 5");
+    CHECK(!h.strong());
+    CHECK_EQ(h.others, 1);
+    CHECK(!idx.name_hint("scan 4").strong());
+    CHECK(!idx.name_hint("something else entirely").strong());
+    // The left-out document does not vouch for itself.
+    h = idx.name_hint("curs poo 1", {poo, 0});
+    CHECK_EQ(h.count, 1);
+    CHECK(!h.strong());
+}
+
+TEST(judge_with_no_text_proposes_only_for_a_series_of_three_or_more) {
+    Config cfg = parse_config("root = x\n[AF]\ndest = a\n6 graf\n");
+    SemanticIndex idx;
+    SubjectProfile a;
+    a.label = "AF";
+    const int pa = idx.add_profile(a);
+    for (int i = 1; i <= 3; ++i)
+        idx.add_example(pa, term_vector("grafuri parcurgere arbori numarul " + std::to_string(i)), 0,
+                        "seminar graf " + std::to_string(i));
+    idx.finalize();
+    Decision none;
+    SemanticVerdict v = judge(idx, cfg, TermVec{}, "seminar graf 9", none);
+    CHECK(v.tier == SemanticVerdict::Tier::Propose);
+    CHECK_EQ(v.profile, pa);
+    CHECK(!v.confident);  // a name alone never moves a file
+    v = judge(idx, cfg, TermVec{}, "poza 9", none);
+    CHECK(v.tier == SemanticVerdict::Tier::None);
+}

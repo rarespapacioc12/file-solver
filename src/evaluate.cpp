@@ -130,7 +130,7 @@ std::vector<int> split_ints(std::string_view s) {
 EvalCache::EvalCache(fs::path file, uint64_t fingerprint) : file_(std::move(file)), fp_(fingerprint) {
     if (file_.empty()) return;
     for (const auto& r : tsv_read(file_)) {
-        if (r.size() != 13 || static_cast<uint64_t>(parse_i64(r[3])) != fp_) continue;
+        if (r.size() != 13 || static_cast<uint64_t>(parse_i64(r[3])) != fp_) continue;  // parse_i64 is signed: values are stored as int64 bit patterns
         Slot s;
         s.size = static_cast<uint64_t>(parse_i64(r[1]));
         s.mtime = static_cast<uint64_t>(parse_i64(r[2]));
@@ -169,7 +169,8 @@ bool EvalCache::save() const {
         if (!s.used) continue;
         std::string anch;
         for (bool b : s.e.d.anchored) anch.push_back(b ? '1' : '0');
-        rows.push_back({k, std::to_string(s.size), std::to_string(s.mtime), std::to_string(fp_), s.e.failed ? "1" : "0",
+        rows.push_back({k, std::to_string(static_cast<int64_t>(s.size)), std::to_string(static_cast<int64_t>(s.mtime)),
+                        std::to_string(static_cast<int64_t>(fp_)), s.e.failed ? "1" : "0",
                         encode_terms(s.e.vec), std::to_string(s.e.d.subject), std::to_string(s.e.d.best),
                         std::to_string(s.e.d.second), std::to_string(s.e.d.no_anchor), join_ints(s.e.d.scores), anch, ""});
     }
@@ -197,17 +198,19 @@ SemanticEval evaluate_semantic(const Config& cfg, const std::vector<EvalDoc>& do
     for (size_t i = 0; i < docs.size(); ++i) {
         if (docs[i].truth < 0 || docs[i].vec.empty()) continue;
         slot[i] = static_cast<int>(idx.profiles()[docs[i].truth].docs.size());
-        idx.add_example(docs[i].truth, docs[i].vec, 0);
+        idx.add_example(docs[i].truth, docs[i].vec, 0, docs[i].name);
     }
     idx.finalize();
     SemanticEval r;
+    for (double t : {0.95, 0.90, 0.85, 0.80, 0.75, 0.70, 0.65, 0.60, 0.50, 0.0}) r.buckets.push_back({t, 0, 0});
     for (size_t i = 0; i < docs.size(); ++i) {
         const EvalDoc& e = docs[i];
         if (e.truth < 0) continue;
         ++r.files;
         const bool kw_undecided = e.d.subject < 0 || cfg.subjects[e.d.subject].keep;
         if (kw_undecided) ++r.keyword_undecided;
-        const SemanticVerdict v = judge(idx, cfg, e.vec, e.name, e.d, {e.truth, slot[i]});
+        const SemanticVerdict v = judge(idx, cfg, e.vec, e.name, e.d, {e.truth, slot[i]}, kEvalDupCap);
+        if (v.hint.strong()) { ++r.hint_strong; if (v.hint.profile == e.truth) ++r.hint_correct; }
         if (v.tier == SemanticVerdict::Tier::None) { ++r.none; continue; }
         if (v.tier == SemanticVerdict::Tier::Ambiguous) {
             ++r.ambiguous;
@@ -217,6 +220,8 @@ SemanticEval evaluate_semantic(const Config& cfg, const std::vector<EvalDoc>& do
         }
         ++r.propose;
         const bool ok = v.profile == e.truth;
+        for (SemanticEval::Bucket& b : r.buckets)
+            if (v.confidence >= b.min_confidence) { ++b.proposals; if (ok) ++b.correct; }
         if (ok) ++r.propose_correct;
         else r.wrong.push_back(e.file + ": proposed " + idx.profiles()[v.profile].label + " (truth " +
                                cfg.subjects[e.truth].code + ")");

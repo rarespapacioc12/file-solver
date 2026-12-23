@@ -70,8 +70,14 @@ struct SemanticEval {
     int none = 0;                          // abstained
     int rescued = 0, rescued_wrong = 0;    // keyword-undecided files proposed correctly / wrongly
     int keyword_undecided = 0;
+    // Proposals with confidence >= min_confidence, and how many of them named the true subject:
+    // this is what the "move without asking" threshold is calibrated on.
+    struct Bucket { double min_confidence = 0; int proposals = 0, correct = 0; };
+    std::vector<Bucket> buckets;
+    int hint_strong = 0, hint_correct = 0;  // files whose name shape pointed at one subject, and how often rightly
     std::vector<std::string> wrong;        // "file: proposed X (truth Y)"
 };
+inline constexpr double kEvalDupCap = 0.97;  // documents this similar to the query count as copies of it
 SemanticEval evaluate_semantic(const Config& cfg, const std::vector<EvalDoc>& docs);
 
 // What --evaluate needs per file, so a rerun only reads files that changed. Keyed by

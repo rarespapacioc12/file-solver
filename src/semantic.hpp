@@ -38,6 +38,8 @@ struct SubjectProfile {
     bool optional = false;
     std::vector<TermVec> docs;     // one vector per document (plus keyword and correction examples)
     std::vector<int> doc_kind;     // 0 = file in the folder, 1 = config keywords, 2 = user correction
+    std::vector<std::string> doc_names;  // folded file stem per doc ("" for keyword/correction examples)
+    std::vector<TermVec> wdocs;    // idf-weighted, normalized copies of docs (built by finalize())
     TermVec centroid;              // idf-weighted mean, normalized (built by finalize())
 };
 
@@ -59,6 +61,20 @@ private:
 
 struct Candidate { int profile = -1; double score = 0; };
 
+// "Tema seminar_5 (2).pdf" -> "tema seminar #": the shape of a file name with numbers and
+// copy suffixes removed. Empty when the name carries no words worth matching ("scan",
+// "img", "main"... are too generic to say anything about a subject).
+std::string name_template(std::string_view folded_stem);
+
+// Who else in the faculty folder is called like this? A series of files ("Curs 1", "Curs 2"...)
+// almost always belongs to one subject.
+struct NameHint {
+    int profile = -1;  // the subject holding most files with this name shape
+    int count = 0;     // how many
+    int others = 0;    // files with the same shape in all other subjects
+    bool strong() const { return profile >= 0 && count >= 2 && others == 0; }
+};
+
 class SemanticIndex {
 public:
     // Builds profiles from the tree's subject folders (reading at most
@@ -69,13 +85,17 @@ public:
                const std::function<void(const std::string&)>& progress = {});
     // Low-level, for tests and corrections: add a profile / an example, then finalize().
     int add_profile(SubjectProfile p);
-    void add_example(int profile, TermVec v, int kind);
+    void add_example(int profile, TermVec v, int kind, std::string name = {});
     void finalize();
 
     // Best `k` profiles for a document vector (idf-weighted cosine). With
     // exclude_doc = {profile, doc index}, that document is left out of its
     // profile's centroid (leave-one-out evaluation).
-    std::vector<Candidate> rank(const TermVec& doc, size_t k, std::pair<int, int> exclude_doc = {-1, -1}) const;
+    // dup_cap (evaluation only): documents at least this similar to the query are treated as
+    // copies of it and left out, so near-duplicates cannot inflate the measured accuracy.
+    std::vector<Candidate> rank(const TermVec& doc, size_t k, std::pair<int, int> exclude_doc = {-1, -1},
+                                double dup_cap = 2.0) const;
+    NameHint name_hint(std::string_view folded_stem, std::pair<int, int> exclude_doc = {-1, -1}) const;
     int find_label(std::string_view label) const;
     int find_rel(const std::filesystem::path& rel) const;
     const std::vector<SubjectProfile>& profiles() const { return profiles_; }
@@ -85,8 +105,9 @@ public:
 
 private:
     TermVec weighted(const TermVec& v) const;
-    TermVec centroid_of(const SubjectProfile& p, int skip_doc) const;
+    TermVec centroid_of(const SubjectProfile& p, const std::vector<char>* skip) const;
     std::vector<SubjectProfile> profiles_;
+    std::unordered_map<std::string, std::vector<std::pair<int, int>>> shapes_;  // name shape -> (profile, files)
     std::unordered_map<std::string, float> idf_;
     uint64_t version_ = 0;
 };
@@ -102,6 +123,8 @@ struct SemanticVerdict {
     Tier tier = Tier::None;
     int profile = -1;
     double score = 0, second = 0, confidence = 0;
+    bool confident = false;      // Propose, and confident enough to move without asking (semantic_auto_confidence)
+    NameHint hint;               // what the file's name shape says
     std::vector<Candidate> top;  // best first, at most 3
     std::string reason;
 };
@@ -110,6 +133,6 @@ const char* tier_name(SemanticVerdict::Tier t);
 // doc: the document vector; name: folded file stem; d: the keyword classifier's decision.
 // exclude_doc: see SemanticIndex::rank (leave-one-out evaluation).
 SemanticVerdict judge(const SemanticIndex& idx, const Config& cfg, const TermVec& doc, std::string_view name,
-                      const Decision& d, std::pair<int, int> exclude_doc = {-1, -1});
+                      const Decision& d, std::pair<int, int> exclude_doc = {-1, -1}, double dup_cap = 2.0);
 
 }  // namespace fsolve

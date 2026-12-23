@@ -234,7 +234,14 @@ Config parse_config(std::string_view text) {
             else if (key == "pdfinfo") cfg.pdfinfo = utf8_path(val);
             else if (key == "semantic") { if (!parse_onoff(val, cfg.semantic)) fail("semantic must be on or off"); }
             else if (key == "semantic_auto_move") {
-                if (!parse_onoff(val, cfg.semantic_auto_move)) fail("semantic_auto_move must be on or off");
+                // off: review everything; confident: move only high-confidence proposals; on: move every proposal
+                if (val == "confident") { cfg.semantic_auto_confident = true; cfg.semantic_auto_move = false; }
+                else if (parse_onoff(val, cfg.semantic_auto_move)) cfg.semantic_auto_confident = false;
+                else fail("semantic_auto_move must be off, confident or on");
+            } else if (key == "semantic_auto_confidence") {
+                if (!parse_double(val, cfg.semantic_auto_confidence) || cfg.semantic_auto_confidence <= 0 ||
+                    cfg.semantic_auto_confidence > 1)
+                    fail("semantic_auto_confidence must be between 0 and 1");
             } else if (key == "semantic_min_similarity") {
                 if (!parse_double(val, cfg.semantic_min_similarity) || cfg.semantic_min_similarity <= 0 ||
                     cfg.semantic_min_similarity >= 1)

@@ -209,3 +209,21 @@ TEST(config_check_folders_prevents_self_processing) {
     cfg.downloads.clear();
     CHECK(!fsolve::check_folders(cfg).empty());
 }
+
+TEST(config_semantic_auto_move_accepts_off_confident_and_on) {
+    fsolve::Config c = parse_config("root = x\nsemantic_auto_move = confident\nsemantic_auto_confidence = 0.8\n[A]\ndest = a\n6 x\n");
+    CHECK(c.semantic_auto_confident);
+    CHECK(!c.semantic_auto_move);
+    CHECK(c.semantic_auto_confidence > 0.79 && c.semantic_auto_confidence < 0.81);
+    c = parse_config("root = x\nsemantic_auto_move = on\n[A]\ndest = a\n6 x\n");
+    CHECK(c.semantic_auto_move);
+    CHECK(!c.semantic_auto_confident);
+    c = parse_config("root = x\n[A]\ndest = a\n6 x\n");
+    CHECK(!c.semantic_auto_move && !c.semantic_auto_confident);
+    bool threw = false;
+    try { parse_config("root = x\nsemantic_auto_move = sometimes\n[A]\ndest = a\n6 x\n"); } catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+    threw = false;
+    try { parse_config("root = x\nsemantic_auto_confidence = 1.5\n[A]\ndest = a\n6 x\n"); } catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+}
